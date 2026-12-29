@@ -8,7 +8,7 @@
 
 <div align="center">
 
-[![Go Version](https://img.shields.io/github/go-mod/go-version/ibcsz12/SamXrayTV?style=flat-square&label=Go)](https://go.dev)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/ibcsz12/SamXrayTV/main?style=flat-square&label=Go)](https://go.dev)
 [![License](https://img.shields.io/github/license/ibcsz12/SamXrayTV?style=flat-square&label=License&color=green)](LICENSE)
 [![Go Reference](https://pkg.go.dev/badge/github.com/ibcsz12/SamXrayTV/client.svg)](https://pkg.go.dev/github.com/ibcsz12/SamXrayTV/client)
 
