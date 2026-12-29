@@ -4,11 +4,15 @@
 One-shot installer for a Samsung Tizen TV from Windows (PowerShell 5.1+ / 7+).
 
 .DESCRIPTION
-Works with a prebuilt release archive or a local build directory:
-  * generates build/keys/private.pem (RSA-2048) with built-in .NET crypto if missing;
-  * derives public.pem (SubjectPublicKeyInfo PEM) and signs aroot/pkg.tar.gz (SHA-256, PKCS#1 v1.5);
-  * pushes tv/ and aroot/ files over sdb, installs systemd user units, starts the root hook;
-  * downloads geoip.dat / geosite.dat with native curl.exe when they are missing.
+Detects the Tizen version first (sdb capability -> platform_version), then dispatches:
+  * Tizen 4.x  -> rootprobe4 WGT service + in-memory root scan + JS ELF loader
+                  (needs Tizen Studio CLI 'tizen' plus build/tizen4/wgt);
+  * Tizen 5.x  -> no universal public root; prints the research routes, or
+                  -TryTizen5 runs the 4.x probe for diagnostics;
+  * Tizen 6.0+ -> generates build/keys/private.pem (RSA-2048) with built-in .NET crypto
+                  if missing, signs aroot/pkg.tar.gz (SHA-256, PKCS#1 v1.5), pushes
+                  tv/ and aroot/ over sdb, installs systemd user units, starts the root hook.
+All branches download geoip.dat / geosite.dat with native curl.exe when they are missing.
 
 No OpenSSL and no Go/.NET SDK are required. Native tar.exe (Windows 10 1803+) is only
 needed to unpack the release archive itself.
@@ -16,6 +20,7 @@ needed to unpack the release archive itself.
 .EXAMPLE
 .\scripts\install.ps1 192.168.1.50
 .\scripts\install.ps1 192.168.1.50 -Sdb C:\tizen-studio\tools\sdb.exe
+.\scripts\install.ps1 192.168.1.50 -Tizen C:\tizen-studio\tools\ide\bin\tizen.bat
 #>
 [CmdletBinding()]
 param(
@@ -23,6 +28,12 @@ param(
     [string]$TvIp,
 
     [string]$Sdb = "",
+
+    [string]$Tizen = "",
+
+    [string]$TizenProfile = "samxraytv",
+
+    [switch]$TryTizen5,
 
     [string]$BuildDir = ""
 )
@@ -40,7 +51,9 @@ $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 $script:SdbExe = $null
 $script:CurlExe = $null
+$script:TizenExe = $null
 $script:Serial = $null
+$script:LastExitCode = 0
 
 function Fail([string]$Message) {
     [Console]::Error.WriteLine("error: $Message")
@@ -82,6 +95,168 @@ function Resolve-CurlExe {
     $cmd = Get-Command "curl.exe" -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     Fail "curl.exe not found (native curl.exe ships with Windows 10 1803+ and Windows 11)"
+}
+
+function Resolve-TizenPath([string]$Explicit) {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($Explicit) { $candidates.Add($Explicit) }
+    if ($env:TIZEN) { $candidates.Add($env:TIZEN) }
+    $candidates.Add((Join-Path (Get-Location).Path "tizen.bat"))
+    $candidates.Add((Join-Path (Get-Location).Path "tizen"))
+    $candidates.Add("C:\tizen-studio\tools\ide\bin\tizen.bat")
+    if ($env:TIZEN_STUDIO_HOME) {
+        $candidates.Add((Join-Path $env:TIZEN_STUDIO_HOME "tools\ide\bin\tizen.bat"))
+    }
+    if ($env:USERPROFILE) {
+        $candidates.Add((Join-Path $env:USERPROFILE "tizen-studio\tools\ide\bin\tizen.bat"))
+    }
+    if ($env:HOME) {
+        $candidates.Add((Join-Path $env:HOME "tizen-studio/tools/ide/bin/tizen"))
+    }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    foreach ($name in @("tizen.bat", "tizen")) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Path) { return $cmd.Path }
+    }
+    Fail "Tizen CLI ('tizen') not found. Pass -Tizen <path>, set `$env:TIZEN, put tizen.bat in the current directory, or install Tizen Studio at C:\tizen-studio. It is required for the Tizen 4.x WGT route."
+}
+
+function Invoke-Tizen([string[]]$Arguments, [switch]$AllowFail) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $script:TizenExe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    $script:LastExitCode = $code
+    $text = (($output | ForEach-Object { "$_" }) -join "`n")
+    $text = $text -replace "`r`n", "`n" -replace "`r", "`n"
+    if (-not $AllowFail -and $code -ne 0) {
+        if ($text) { [Console]::Error.WriteLine($text) }
+        Fail ("tizen failed (" + $code + "): " + ($Arguments -join " "))
+    }
+    return $text
+}
+
+function Invoke-CurlCapture([string[]]$Arguments) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $script:CurlExe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    $text = (($output | ForEach-Object { "$_" }) -join "`n")
+    $text = $text -replace "`r`n", "`n" -replace "`r", "`n"
+    return @{ Code = $code; Output = $text }
+}
+
+function Get-SdbOutput([string[]]$Arguments) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $script:SdbExe @Arguments 2>&1
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    $text = (($output | ForEach-Object { "$_" }) -join "`n")
+    return ($text -replace "`r`n", "`n" -replace "`r", "`n")
+}
+
+function New-GzipFile([string]$Source, [string]$Destination) {
+    Add-Type -AssemblyName System.IO.Compression
+    $in = [System.IO.File]::OpenRead($Source)
+    try {
+        $out = [System.IO.File]::Create($Destination)
+        try {
+            $gz = [System.IO.Compression.GZipStream]::new($out, [System.IO.Compression.CompressionMode]::Compress)
+            try { $in.CopyTo($gz) } finally { $gz.Dispose() }
+        } finally { $out.Dispose() }
+    } finally { $in.Dispose() }
+}
+
+function Initialize-TizenProfile([string]$Dir) {
+    $keys = Join-Path $Dir "keys"
+    if (-not (Test-Path -LiteralPath $keys)) {
+        New-Item -ItemType Directory -Path $keys -Force | Out-Null
+    }
+    $pwdPath = Join-Path $keys "tizen4.pwd"
+    $p12Path = Join-Path $keys "tizen4-author.p12"
+    if (-not (Test-Path -LiteralPath $pwdPath -PathType Leaf)) {
+        $bytes = New-Object byte[] 12
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $newPass = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+        Write-TextLf $pwdPath $newPass
+    }
+    $pass = ([System.IO.File]::ReadAllText($pwdPath)).Trim()
+
+    if (-not (Test-Path -LiteralPath $p12Path -PathType Leaf)) {
+        Write-Host "==> creating Tizen author certificate ($p12Path)"
+        $certName = "samxraytv-author-" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $out = Invoke-Tizen @("certificate", "-a", "samxraytv", "-f", $certName, "-p", $pass, "-c", "RU", "-n", "SamXrayTV", "-e", "samxraytv@example.com")
+        $match = [regex]::Match($out, "has been generated in '([^']+)'")
+        if (-not $match.Success) { Fail "tizen certificate did not report an output directory" }
+        $genFile = Join-Path $match.Groups[1].Value ($certName + ".p12")
+        if (-not (Test-Path -LiteralPath $genFile -PathType Leaf)) { Fail "certificate not found after tizen certificate: $genFile" }
+        Copy-Item -LiteralPath $genFile -Destination $p12Path -Force
+    }
+
+    $list = Invoke-Tizen @("security-profiles", "list") -AllowFail
+    $profilePattern = "(?m)^" + [regex]::Escape($TizenProfile) + "\s"
+    if ($list -notmatch $profilePattern) {
+        Write-Host "==> adding Tizen security profile '$TizenProfile'"
+        $null = Invoke-Tizen @("security-profiles", "add", "-f", "-n", $TizenProfile, "-a", $p12Path, "-p", $pass)
+    }
+}
+
+function Write-Tizen5Guide {
+    $text = @'
+Tizen 5.x: no universal public root exists as of 2026.
+
+What is known:
+  * The Tizen 4.x WGT probe does not reach cred on Tizen 5.0: cred lives in the
+    blocked 0x40000000-0x60000000 window, while /dev/sdp_mem only exposes
+    0x60000000-0x80000000 (checked on UE50RU7179, T-MSLDEUC-1500.9, kernel 4.1.10).
+  * Research route (fabge/musel-tizen-research): an owner-signed app reads
+    /dev/sdp_mem, borrows the cred pointer of a uid-0 worker daemon
+    (task_struct + 0x26c) and calls capset. uid 0 + SMACK System, volatile per
+    boot, no persistence, no ready-to-run tool. A naive autoroot attempt
+    panicked the kernel on that TV.
+  * 2019 Muse.M only (e.g. GQ65Q70RGTXZG, T-MSMDEUC-1500.9):
+    Luminger/samsung-tv-usb-root (exFAT USB exploit, AGPL-3.0).
+
+Options:
+  * Re-run with -TryTizen5 to install the same rootprobe4 WGT service and read
+    /diag and /tmp/rootprobe-escalate.log on the TV. If the cred scan succeeds on
+    your firmware, the installer continues; otherwise it stops with diagnostics.
+  * On Muse.M use the USB exploit repos above instead.
+'@
+    [Console]::Error.WriteLine($text)
+}
+
+function Wait-Tizen4Root([int]$Attempts) {
+    for ($i = 0; $i -lt $Attempts; $i++) {
+        $resp = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "3", "http://${TvIp}:18734/diag")
+        if ($resp.Code -eq 0 -and $resp.Output -match "(?m)^root=true$") {
+            return $resp.Output
+        }
+        Start-Sleep -Seconds 1
+    }
+    return $null
+}
+
+function Invoke-Tv4Exec([string]$Script) {
+    $resp = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "25", "-G", "--data-urlencode", "cmd=$Script", "http://${TvIp}:18734/exec")
+    if ($resp.Code -ne 0) { Fail "TV /exec request failed: $($resp.Output)" }
+    if ($resp.Output -notmatch "(?m)^rc=0$") { Fail "TV command failed:`n$($resp.Output)" }
 }
 
 # ---------------------------------------------------------------------------
@@ -384,32 +559,161 @@ function Invoke-Curl([string[]]$Arguments, [switch]$AllowFail) {
 # Install
 # ---------------------------------------------------------------------------
 
-if (-not (Test-Path -LiteralPath $BuildDir -PathType Container)) {
-    Fail "build directory not found: $BuildDir (unpack a release archive first)"
-}
-$BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
-$script:SdbExe = Resolve-SdbPath $Sdb
-$script:CurlExe = Resolve-CurlExe
+function Install-Tizen4 {
+    param([switch]$Experimental)
 
-Initialize-Signing $BuildDir
-
-$required = @(
-    [System.IO.Path]::Combine($BuildDir, "tv", "samxraytv"),
-    [System.IO.Path]::Combine($BuildDir, "tv", "goloader.dll"),
-    [System.IO.Path]::Combine($BuildDir, "aroot", "pkg.tar.gz"),
-    [System.IO.Path]::Combine($BuildDir, "aroot", "pkg.tar.gz.signature"),
-    [System.IO.Path]::Combine($BuildDir, "aroot", "public.pem")
-)
-foreach ($path in $required) {
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        Fail "missing $path (unpack a release archive or build first)"
+    $script:TizenExe = Resolve-TizenPath $Tizen
+    $wgtDir = [System.IO.Path]::Combine($BuildDir, "tizen4", "wgt")
+    $tizen4Files = @(
+        [System.IO.Path]::Combine($BuildDir, "tv", "samxraytv"),
+        [System.IO.Path]::Combine($BuildDir, "tv", "elfloader.js"),
+        [System.IO.Path]::Combine($wgtDir, "config.xml"),
+        [System.IO.Path]::Combine($wgtDir, "icon.png"),
+        [System.IO.Path]::Combine($wgtDir, "index.html"),
+        [System.IO.Path]::Combine($wgtDir, "service", "service.js")
+    )
+    foreach ($path in $tizen4Files) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Fail "missing $path (run scripts/build.sh --tizen4 or unpack a release archive)"
+        }
     }
+
+    $geoip = [System.IO.Path]::Combine($BuildDir, "tv", "geoip.dat")
+    $geosite = [System.IO.Path]::Combine($BuildDir, "tv", "geosite.dat")
+    if (-not (Test-Path -LiteralPath $geoip -PathType Leaf)) {
+        Write-Host "    downloading geoip.dat"
+        Invoke-Curl @("-fsSL", "-o", $geoip, "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat") | Out-Null
+    }
+    if (-not (Test-Path -LiteralPath $geosite -PathType Leaf)) {
+        Write-Host "    downloading geosite.dat"
+        Invoke-Curl @("-fsSL", "-o", $geosite, "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat") | Out-Null
+    }
+    $geoipGz = "$geoip.gz"
+    $geositeGz = "$geosite.gz"
+    New-GzipFile $geoip $geoipGz
+    New-GzipFile $geosite $geositeGz
+
+    Initialize-TizenProfile $BuildDir
+
+    $diag = Wait-Tizen4Root 1
+    $alreadyRoot = ($diag -and ($diag -match "(?m)^root=true$"))
+    if (-not $alreadyRoot) {
+        Write-Host "==> probing existing rootprobe4.Service"
+        $null = Invoke-Tizen @("run", "-p", "rootprobe4.Service", "-s", "${TvIp}:26101") -AllowFail
+        if ($script:LastExitCode -eq 0) {
+            $diag = Wait-Tizen4Root 15
+            if ($diag -and ($diag -match "(?m)^root=true$")) { $alreadyRoot = $true }
+        }
+    }
+    if ($alreadyRoot) {
+        Write-Host "==> rootprobe4 already running as root (skipping install)"
+    } else {
+        foreach ($stale in @("rootprobe4.wgt", "signature1.xml", "author-signature.xml", ".manifest.tmp")) {
+            Remove-Item -LiteralPath ([System.IO.Path]::Combine($wgtDir, $stale)) -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host "==> packaging rootprobe4.wgt (profile: $TizenProfile)"
+        Push-Location $wgtDir
+        try {
+            $out = Invoke-Tizen @("package", "-t", "wgt", "-s", $TizenProfile, "--", $wgtDir)
+        } finally {
+            Pop-Location
+        }
+        if (-not (Test-Path -LiteralPath ([System.IO.Path]::Combine($wgtDir, "rootprobe4.wgt")) -PathType Leaf)) {
+            if ($out) { [Console]::Error.WriteLine($out) }
+            Fail "rootprobe4.wgt was not produced"
+        }
+
+        Write-Host "==> installing rootprobe4 on $TvIp"
+        Push-Location $wgtDir
+        try {
+            $installOut = Invoke-Tizen @("install", "-n", "rootprobe4.wgt", "-s", "${TvIp}:26101") -AllowFail
+        } finally {
+            Pop-Location
+        }
+        if ($script:LastExitCode -ne 0 -or $installOut -notmatch "install completed") {
+            Write-Host "    install did not complete (already-installed package?); trying to start existing rootprobe4.Service"
+            $installErr = $installOut
+            $runOut = Invoke-Tizen @("run", "-p", "rootprobe4.Service", "-s", "${TvIp}:26101") -AllowFail
+            $diag = Wait-Tizen4Root 30
+            if (-not $diag) {
+                if ($installErr) { [Console]::Error.WriteLine($installErr) }
+                if ($runOut) { [Console]::Error.WriteLine($runOut) }
+                Fail "rootprobe4 could not be installed or started (storage full? signing mismatch?)"
+            }
+        } else {
+            Write-Host "==> starting rootprobe4.Service"
+            $null = Invoke-Tizen @("run", "-p", "rootprobe4.Service", "-s", "${TvIp}:26101")
+        }
+        if (-not $diag) {
+            Write-Host "==> waiting for root shell on :18734"
+            $diag = Wait-Tizen4Root 30
+        }
+        if (-not $diag) {
+            $d = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "3", "http://${TvIp}:18734/diag")
+            if ($d.Code -eq 0 -and $d.Output) { [Console]::Error.WriteLine($d.Output) }
+            if ($Experimental) {
+                [Console]::Error.WriteLine("Tizen 5.x probe did not reach uid 0; see the research routes printed by --help/README.")
+            }
+            Fail "rootprobe4 service did not reach root=true"
+        }
+        Write-Host (($diag -split "`n")[0..1] -join "`n")
+    }
+
+    Write-Host "==> pushing runtime files to sdk_tools"
+    $stage = "/home/owner/share/tmp/sdk_tools"
+    Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "samxraytv")) "$stage/samxraytv"
+    Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "elfloader.js")) "$stage/elfloader.js"
+    Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "samxray-service.js")) "$stage/samxray-service.js"
+    Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "samxraytv.service")) "$stage/samxraytv.service"
+    Push-TvFile $geoipGz "$stage/geoip.dat.gz"
+    Push-TvFile $geositeGz "$stage/geosite.dat.gz"
+
+    Write-Host "==> moving files into $AppDir"
+    Invoke-Tv4Exec ("mkdir -p '$AppDir' '$UnitDir/default.target.wants' && " +
+        "mv -f '$stage/samxraytv' '$AppDir/samxraytv' && " +
+        "mv -f '$stage/elfloader.js' '$AppDir/elfloader.js' && " +
+        "mv -f '$stage/geoip.dat.gz' '$AppDir/geoip.dat.gz' && " +
+        "mv -f '$stage/geosite.dat.gz' '$AppDir/geosite.dat.gz' && " +
+        "mv -f '$stage/samxray-service.js' '$AppDir/samxray-service.js' && " +
+        "mv -f '$stage/samxraytv.service' '$UnitDir/samxraytv.service'")
+    Invoke-Tv4Exec ("chmod 755 '$AppDir/samxraytv' && " +
+        "chmod 644 '$AppDir/elfloader.js' '$AppDir/samxray-service.js' '$AppDir/geoip.dat.gz' '$AppDir/geosite.dat.gz' '$UnitDir/samxraytv.service' && " +
+        "ln -sf '$UnitDir/samxraytv.service' '$UnitDir/default.target.wants/samxraytv.service' && " +
+        "chown -R 5001:100 '$UnitDir'")
+    Invoke-Tv4Exec "export XDG_RUNTIME_DIR=/run/user/5001 DBUS_SESSION_BUS_ADDRESS='kernel:path=/sys/fs/kdbus/5001-user/bus'; systemctl --user daemon-reload >/dev/null 2>&1 || true"
+    Write-Host "==> cold-boot unit installed: $UnitDir/samxraytv.service"
+
+    Write-Host "==> waiting for web panel http://${TvIp}:18080"
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 2
+        $status = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/api/status")
+        if ($status.Code -eq 0) {
+            Write-Host $status.Output
+            Write-Host ""
+            Write-Host "==> installed. open http://${TvIp}:18080 to load a subscription URL."
+            return
+        }
+    }
+    Fail "panel did not answer; check /tmp/rootprobe-service.log, $AppDir/daemon.out and $AppDir/app.log on the TV"
 }
 
-$script:Serial = Connect-Tv $TvIp
-Write-Host "==> sdb $($script:Serial)"
+function Install-Tizen6 {
+    Initialize-Signing $BuildDir
 
-Write-Host "==> preparing TV directories"
+    $required = @(
+        [System.IO.Path]::Combine($BuildDir, "tv", "samxraytv"),
+        [System.IO.Path]::Combine($BuildDir, "tv", "goloader.dll"),
+        [System.IO.Path]::Combine($BuildDir, "aroot", "pkg.tar.gz"),
+        [System.IO.Path]::Combine($BuildDir, "aroot", "pkg.tar.gz.signature"),
+        [System.IO.Path]::Combine($BuildDir, "aroot", "public.pem")
+    )
+    foreach ($path in $required) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Fail "missing $path (unpack a release archive or build first)"
+        }
+    }
+
+    Write-Host "==> preparing TV directories"
 Invoke-TvSh "mkdir -p '$AppDir' '$AppDir/aroot' '$UnitDir/default.target.wants' /home/owner/share/tmp/sdk_tools"
 
 Write-Host "==> pushing runtime files"
@@ -517,3 +821,44 @@ if (-not $ok) {
 Invoke-Curl @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/api/status") | Out-Null
 Write-Host ""
 Write-Host "==> installed. open http://${TvIp}:18080 to load a subscription URL."
+}
+
+if (-not (Test-Path -LiteralPath $BuildDir -PathType Container)) {
+    Fail "build directory not found: $BuildDir (unpack a release archive first)"
+}
+$BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
+$script:SdbExe = Resolve-SdbPath $Sdb
+$script:CurlExe = Resolve-CurlExe
+
+$script:Serial = Connect-Tv $TvIp
+Write-Host "==> sdb $($script:Serial)"
+
+# Version gate: nothing is built, signed or pushed before this branch.
+$capability = Get-SdbOutput @("-s", $script:Serial, "capability")
+$versionMatch = [regex]::Match($capability, "(?m)^platform_version:\s*([^\n]+)")
+if (-not $versionMatch.Success) {
+    Fail "could not read platform_version from sdb capability"
+}
+$Platform = $versionMatch.Groups[1].Value.Trim()
+$platformParts = $Platform -split "\."
+$platformMajor = 0
+if (-not [int]::TryParse($platformParts[0], [ref]$platformMajor)) {
+    Fail "unexpected Tizen version '$Platform'"
+}
+Write-Host "==> Tizen $Platform"
+
+if ($platformMajor -eq 4) {
+    Install-Tizen4
+} elseif ($platformMajor -eq 5) {
+    if ($TryTizen5) {
+        Write-Host "==> Tizen 5.x: experimental probe (persistent root is not guaranteed)"
+        Install-Tizen4 -Experimental
+    } else {
+        Write-Tizen5Guide
+        exit 3
+    }
+} elseif ($platformMajor -ge 6) {
+    Install-Tizen6
+} else {
+    Fail "unsupported Tizen $Platform (supported: 4.x, 5.x experimental, 6.0+)"
+}

@@ -16,34 +16,71 @@
 
 # SamXrayTV
 
-**SamXrayTV** — лёгкий автономный VLESS VPN-клиент для Samsung Tizen Smart TV. Он запускает [xray-core](https://github.com/XTLS/Xray-core) прямо на телевизоре, перехватывает исходящий трафик через `iptables`, поднимает компактную веб-панель на порту `18080`, блокирует рекламу через hosts-файл и автоматически возвращается к работе после перезагрузки — включая root-хук в пользовательском юните systemd, подписанный archive-root пакет и watchdog с проверкой здоровья.
+**SamXrayTV** — лёгкий автономный VLESS VPN-клиент для Samsung Tizen Smart TV. Он запускает [xray-core](https://github.com/XTLS/Xray-core) прямо на телевизоре, перехватывает исходящий трафик через `iptables`, поднимает компактную веб-панель на порту `18080`, блокирует рекламу через hosts-файл и автоматически возвращается к работе после перезагрузки.
+
+Root-доступ получается одним из двух маршрутов, которые выбираются автоматически по версии Tizen:
+
+- **Tizen 4.x** — подписанный WGT-сервис `rootprobe4` эскалируется до uid 0 в памяти, загружает Go-бинарник через JavaScript ELF-загрузчик (`elfloader.js`), а `systemd --user` юнит стартует его при холодной загрузке.
+- **Tizen 6.0+** — пользовательский юнит инжектит команду в локальный SDB-демон, публичный маршрут `archive-root` выполняет подписанный `pkg.tar.gz` от root, а watchdog запускает Go-бинарник через `goloader.dll`.
+- **Tizen 5.x** — универсального публичного root нет; установщик печатает известные исследовательские маршруты (`--try-tizen5` запускает 4.x-пробу только для диагностики).
 
 Компьютер в сети при работе не нужен: всё ставится на ТВ один раз и стартует из пользовательской сессии Tizen при загрузке.
 
 ## ✅ Проверенные прошивки
 
-Root-бутстрап зависит от того, разрешает ли прошивка маршрут `archive-root` через `sdbd-tarlauncher`; на новых прошивках Samsung его закрывает. Ниже конфигурация, проверенная end-to-end:
-
 | Модель | Год | Tizen | Статус | Примечания |
 |--------|-----|-------|--------|------------|
+| `UE43NU7400` | 2018 | 4.0 | ✅ Работает | WGT-сервис `rootprobe4` (uid 0), JS ELF-загрузчик, холодный автозапуск через `systemd --user`, панель и VPN проверены |
 | `UE43AU7170UXRU` | 2021 | 6.0 | ✅ Работает | установка по SDB, подъём watchdog после `kill -9` (~14 с), панель и VPN проверены |
 
-Если вашей модели/прошивки нет в списке, запустите установщик и посмотрите `rootboot.log` на ТВ — ошибка `archive-root` / `sdbd-tarlauncher` означает, что прошивка не даёт сделать root.
+Маршрут Tizen 6.0 зависит от того, разрешает ли прошивка `archive-root` через `sdbd-tarlauncher`; на новых прошивках Samsung его закрывает. Если вашей модели/прошивки нет в списке, запустите установщик — он сначала читает `platform_version` из `sdb capability` и сообщает, какой маршрут применим.
 
 ## ✨ Возможности
 
-- **Нативный VLESS-клиент** — на базе `xray-core` (`v26.12.22`), без внешних приложений и зависимостей, кроме уже встроенного в Tizen рантайма .NET.
+- **Нативный VLESS-клиент** — на базе `xray-core` (`v26.12.22`), без внешних приложений и зависимостей, кроме уже встроенных в Tizen рантаймов.
 - **Поддержка подписок** — загрузка VLESS-подписок (обычный текст или Base64, поддержка gzip), разбор метаданных, счётчиков трафика, срока действия, объявлений и ссылок поддержки.
-- **Транспорты и безопасность** — TCP (raw), WebSocket, gRPC, HTTP/2 и TLS/Reality, включая `xtls-rprx-vision` и автобалансировку `leastPing`.
+- **Транспорты и безопасность** — TCP (raw), WebSocket, gRPC, HTTP/2 и TLS/Reality, включая `xtls-rprx-vision` и автобалансировку `leastPing`. Неподдерживаемые узлы в смешанной подписке пропускаются, не ломая весь список.
 - **Автовыбор лучшего сервера** — режим «Авто» оставляет выбор за observatory-балансировщиком xray, который каждые 30 секунд проверяет задержку узлов.
+- **Автоматический выбор root-маршрута по версии Tizen** — установщик проверяет `platform_version` до сборки, подписи и пуша:
+  - `4.x` → WGT `rootprobe4` + JS ELF-загрузчик;
+  - `5.x` → исследовательский гайд (без ложных обещаний);
+  - `6.0+` → SDB-инъекция + dotnet `goloader`.
 - **Прозрачный перехват трафика** — NAT-цепочки `SAMXRAYTV` / `SAMXRAYTV_F` перенаправляют трафик ТВ на локальные порты xray; приватные сети и российские домены/geo-IP идут напрямую.
 - **Блокировка рекламы** — файл `ads_hosts` bind-монтируется поверх `/etc/hosts` в mount-namespace init-процесса.
 - **Веб-панель управления** — адаптивный интерфейс на `:18080`: список серверов, переключатель VPN, проверка IP, тест задержки и живой лог.
-- **Переживает перезагрузки** — пользовательские unit'ы Tizen стартуют boot-хук, который инжектит команду в локальный SDB-демон, восстанавливает root через публичный маршрут `archive-root` и поднимает приложение.
+- **Переживает перезагрузки** — пользовательские systemd-юниты поднимают root-сервис на обоих маршрутах (WGT-сервис на Tizen 4.x, boot-хук на Tizen 6.0+).
 - **Самовосстановление** — root-watchdog каждые 6 секунд проверяет панель, перезапускает упавшее/зависшее приложение, ограничивает логи 5 МиБ и настраивает Go под низкую память ТВ (`GOMEMLIMIT=450MiB`, `GODEBUG=asyncpreemptoff=1`).
 - **Никаких захардкоженных секретов** — все IP, ссылки подписок, ключи и пути настраиваются или генерируются локально при сборке.
 
 ## 🧭 Как это работает
+
+| Tizen | Root-маршрут | Автозапуск |
+|-------|--------------|------------|
+| 4.x | WGT-сервис `rootprobe4` → патч `getuid` в `libc` в памяти → скан `/dev/sdp_mem` → `elfloader.js` маппит Go-ELF по `0xb7001000` | `samxraytv.service` (user unit) |
+| 5.x | Универсального публичного root нет; только исследовательские маршруты | — |
+| 6.0+ | SDB-инъекция имени пакета → `SamsungTvArchiveRoot.dll` → подписанный `pkg.tar.gz` → `goloader.dll` | `samxraytv-boot.service` + `samxraytv-proxy.service` |
+
+### Маршрут Tizen 4.x
+
+```
+Загрузка ТВ
+  └─ systemd --user (owner, uid 5001)
+       └─ samxraytv.service
+            └─ /usr/bin/node -e "eval(fs.readFileSync('.../samxray-service.js'))"
+                 ├─ node -e sandbox probe → скан /dev/sdp_mem → uid 0 (патч getuid в libc)
+                 ├─ HTTP :18734  /diag /read /write /exec (root-шелл для установки/ремонта)
+                 ├─ запускает samxraytv через elfloader.js (uid 0, маппинг 0xb7001000)
+                 └─ HTTP :18080  веб-панель + API
+                      └─ xray-core + iptables NAT/FILTER SAMXRAYTV / SAMXRAYTV_F
+```
+
+1. **WGT-пакет** — `tizen4/wgt/` содержит `rootprobe4.Main` (минимальная UI-страница) и `rootprobe4.Service` (Node-сервис). Установщик подписывает и ставит его через Tizen CLI.
+2. **Эскалация** — `service.js` пишет маленький дочерний скрипт в `/dev/sdp_mem`, находит `libc-2.24.so` / `getuid` и патчит его syscall-стаб в памяти, после чего процесс становится uid 0. Затем сервис загружает Go-бинарник через `elfloader.js` — чистый JS ELF-загрузчик, который маппит статический ARM-бинарь по `0xb7001000`.
+3. **Холодная загрузка** — атрибут Tizen `on-boot="true"` на 4.0 ненадёжен, поэтому установщик пишет `/opt/usr/home/owner/.config/systemd/user/samxraytv.service`. Юнит запускает сервис через `node -e "eval(require('fs').readFileSync(...))"` (UEP режет `node <неподписанный-файл>`, но пропускает inline eval), а `Restart=always` держит его живым. `systemd --user` уже работает с `HOME=/opt/usr/home/owner` и `XDG_RUNTIME_DIR=/run/user/5001`.
+4. **Geo-данные** — `geoip.dat.gz` / `geosite.dat.gz` распаковываются в `/tmp/samxray-geo` и симлинкуются в каталог приложения (`ensureGeo()`).
+5. **Рантайм** — сервис также держит `:18080`, ждёт `/api/status` панели, перезапускает приложение при падении и отдаёт `/diag`, `/read?path=`, `/write?path=` и `/exec?cmd=` на `:18734` для установки/ремонта.
+
+### Маршрут Tizen 6.0+
 
 ```
 Загрузка ТВ
@@ -66,27 +103,36 @@ Root-бутстрап зависит от того, разрешает ли пр
 4. **VPN** — `samxraytv` читает `state.json` / `meta.json`, собирает конфиг xray из выбранного сервера подписки, запускает встроенный xray и ставит правила `iptables`. При отключении VPN цепочки аккуратно снимаются.
 5. **SDB-прокси** — `samxraytv-proxy.dll` (user unit) публикует локальный SDB-порт ТВ в LAN на `:26102`, чтобы можно было подключиться `sdb` в любой момент.
 
-
 ## 📋 Требования
 
 **Телевизор**
-- Samsung Tizen TV с включённым Developer Mode и доступом к SDB по сети (проверено на `UE43AU7170` 2021 года; прошивка должна допускать маршрут archive-root и неподписанные `.NET Core 3.1` сборки).
-- Встроенный в Tizen `/usr/bin/dotnet`, `vconftool`, `iptables` и `curl` (стандартно на Tizen 6.0+ / поддерживаемых прошивках).
-- Для `aroot`-маршрута нужен `sdbd-tarlauncher` с возможностью `archive-root`, которую даёт `SamsungTvArchiveRoot.dll`.
+- Samsung Tizen TV с включённым Developer Mode и доступом к SDB по сети на Tizen **4.x или 6.0+** (на Tizen 5.x универсального публичного root нет).
+  - Tizen 6.0+: прошивка должна допускать маршрут `archive-root` и неподписанные `.NET Core 3.1` сборки; нужны `/usr/bin/dotnet`, `vconftool`, `iptables` и `curl`.
+  - Tizen 4.x: `/usr/bin/node` (Node 4.4+), `iptables` и `curl`; root-сервис — это подписанный WGT плюс `systemd --user` юнит.
 
 **Установка готового релиза (Linux)**
-- `openssl`, `curl`, `tar` и Samsung `sdb` (отдельно или из Tizen Studio). Go и .NET не нужны.
+- `openssl`, `curl`, `tar`, `gzip` и Samsung `sdb` (отдельно или из Tizen Studio).
+- Для Tizen 4.x также нужен Tizen CLI (`tizen`) и security-профиль: передайте `--tizen /path/to/tizen`, `--tizen-profile NAME` или задайте `TIZEN=...`. При первом запуске установщик создаёт локальный сертификат автора в `build/keys/`.
+- Go и .NET не нужны.
 
 **Установка из Windows**
 - PowerShell 5.1+ (встроен в Windows 10/11) или PowerShell 7+; нативные `curl.exe` и `tar.exe` (Windows 10 сборки 17063+ / Windows 11); `sdb.exe` из Tizen Studio. OpenSSL, Go и .NET SDK не нужны.
+- Для Tizen 4.x также нужен `tizen.bat` из Tizen Studio: передайте `-Tizen <path>` или задайте `$env:TIZEN` (по умолчанию `C:\tizen-studio\tools\ide\bin\tizen.bat`). Gzip делается в .NET, внешний инструмент не нужен.
 
 **Машина для сборки (Linux)**
 - Go **1.27+** (модуль использует `go 1.27` и псевдоверсию `xray-core` через Go module proxy).
 - .NET SDK **8.0** с targeting pack `netcoreapp3.1` (NuGet `microsoft.netcore.app.ref` подтянется автоматически; сборка с `CheckEolTargetFramework=false` уже выставлена в `.csproj`).
 - `openssl`, `tar`, `base64`, `curl`.
 - Samsung `sdb` (отдельно или из Tizen Studio).
+- `tizen` CLI (Tizen Studio) — только для WGT-маршрута Tizen 4.x.
 
 ## 🚀 Быстрый старт
+
+Установщик сначала читает `platform_version` из `sdb capability` и выбирает ветку до сборки/подписи/пуша:
+
+- `4.x` → WGT `rootprobe4` + JS ELF-загрузчик + `samxraytv.service`
+- `5.x` → печатает исследовательский гайд и выходит с кодом `3` (`--try-tizen5` / `-TryTizen5` запускает 4.x-пробу для диагностики)
+- `6.0+` → archive-root + `goloader`
 
 ### Вариант A — готовый релиз (Go / .NET не нужны)
 
@@ -108,11 +154,12 @@ cd samxraytv-v*
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
 ```
 
-В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, root-скрипты и оба установщика (`install.sh`, `install.ps1`). При первом запуске установщик генерирует ваш личный `build/keys/private.pem`, подписывает `pkg.tar.gz` и заливает всё по SDB. На Linux нужны только `openssl`, `curl`, `tar` и `sdb`; на Windows — только PowerShell со встроенной криптографией .NET, нативные `curl.exe`/`tar.exe` и `sdb.exe`, без OpenSSL, Go и .NET SDK.
+В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, исходники Tizen 4.0 WGT (`tizen4/`), root-скрипты и оба установщика (`install.sh`, `install.ps1`). При первом запуске установщик генерирует личный сертификат/ключ в `build/keys/`, подписывает payload'ы и заливает всё по SDB.
 
 Особенности `install.ps1`:
 - Генерация ключа RSA-2048 и подпись SHA-256 PKCS#1 — через встроенный `[System.Security.Cryptography.RSA]` (`.NET`): `private.pem` в PKCS#1, `public.pem` в SubjectPublicKeyInfo PEM — побайтово совместимо с `scripts/sign.sh` / OpenSSL.
 - Поиск `sdb.exe`: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → стандартный путь Tizen Studio `C:\tizen-studio\tools\sdb.exe`.
+- Поиск `tizen.bat`: `-Tizen <path>` → `$env:TIZEN` → `.\tizen.bat` → `C:\tizen-studio\tools\ide\bin\tizen.bat`.
 - Всегда вызывает нативный `curl.exe` (а не алиас PowerShell `curl`) и пишет сгенерированные `.sh`/`.service` с переводами строк LF и UTF-8 без BOM.
 
 ### Вариант B — сборка из исходников
@@ -137,24 +184,32 @@ export SDB=/path/to/sdb
 Полезные варианты:
 
 ```bash
-./scripts/install.sh <TV_IP> --skip-build        # использовать ./build (собранный или из релиза)
-./scripts/install.sh <TV_IP> --sdb ./sdb         # указать путь к sdb
+./scripts/install.sh <TV_IP> --skip-build          # использовать ./build (собранный или из релиза)
+./scripts/install.sh <TV_IP> --sdb ./sdb           # указать путь к sdb
+./scripts/install.sh <TV_IP> --tizen ./tizen       # указать Tizen CLI (маршрут Tizen 4.x)
+./scripts/install.sh <TV_IP> --tizen-profile NAME  # security-профиль Tizen (по умолчанию samxraytv)
+./scripts/install.sh <TV_IP> --try-tizen5          # Tizen 5.x: запустить 4.x-пробу для диагностики
 OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
 ```
 
 Что делает установщик по шагам:
 
-1. Запускает `scripts/build.sh`, если не указан `--skip-build`:
-   - собирает Go-клиент под `linux/arm` (`GOARM=7`, статически, entry `0xb7001000`, stripped);
-   - собирает четыре C#-проекта (`samxraytv-boot`, `samxraytv-proxy`, `goloader`, `SamsungTvArchiveRoot`) под `netcoreapp3.1`;
-   - упаковывает `root/launch.sh` в `pkg.tar.gz`.
-2. Запускает `scripts/sign.sh`: генерирует `build/keys/private.pem` (RSA-2048), если его нет, получает `aroot/public.pem`, подписывает `pkg.tar.gz` по SHA-256 и проверяет подпись.
-3. Подключается к ТВ по `sdb` через порт `26101` или `26102`.
-4. Создаёт `/opt/usr/home/owner/share/samxraytv`, заливает рантайм-файлы, `watchdog.sh`, `ads_hosts`, `aroot/*` и C#-сборки.
-5. Скачивает `geoip.dat` и `geosite.dat` (Loyalsoldier `v2ray-rules-dat`), если их нет локально, и заливает на ТВ.
-6. Пишет пользовательские systemd-юниты `samxraytv-boot.service` и `samxraytv-proxy.service` в `/opt/usr/home/owner/.config/systemd/user/` и создаёт симлинки в `default.target.wants`.
-7. Дёргает `sdb_launch.sh` через SDB-инъекцию: `archive-root` выполняет `launch.sh` от root — монтирует hosts, запускает watchdog и приложение.
-8. Ждёт `http://<TV_IP>:18080/api/status` и печатает JSON статуса.
+1. Подключается к ТВ по `sdb` через порт `26101` или `26102` и читает `platform_version` из `sdb capability`.
+2. Выбирает ветку по мажорной версии Tizen (4 / 5 / 6+).
+3. Для **Tizen 4.x**:
+   - собирает или переиспользует `build/tv` + `build/tizen4/wgt` (`--skip-build` берёт готовые артефакты);
+   - скачивает `geoip.dat` / `geosite.dat`, если их нет, и жмёт gzip;
+   - создаёт локальный сертификат автора Tizen и security-профиль, если их нет, пакует `rootprobe4.wgt`;
+   - ставит WGT (или запускает уже установленный `rootprobe4.Service` при конфликте подписи `118012`);
+   - ждёт uid 0 на `:18734`, заливает `samxraytv`, `elfloader.js`, `samxray-service.js`, `samxraytv.service` и geo `.gz`;
+   - пишет `/opt/usr/home/owner/.config/systemd/user/samxraytv.service`, линкует в `default.target.wants`, делает `chown 5001:100`, запускает `systemctl --user daemon-reload`;
+   - ждёт `http://<TV_IP>:18080/api/status`.
+4. Для **Tizen 6.0+**:
+   - запускает `scripts/build.sh`, если не указан `--skip-build` (Go ARM + четыре C#-проекта + `pkg.tar.gz`);
+   - запускает `scripts/sign.sh` (генерирует `build/keys/private.pem`, если его нет, подписывает `pkg.tar.gz`);
+   - заливает рантайм-файлы, `aroot/*`, geo-данные и systemd-юниты `samxraytv-boot.service` / `samxraytv-proxy.service`;
+   - дёргает `sdb_launch.sh` через SDB-инъекцию: `archive-root` выполняет `launch.sh` от root;
+   - ждёт `http://<TV_IP>:18080/api/status`.
 
 Затем откройте панель в браузере:
 
@@ -164,12 +219,13 @@ http://<TV_IP>:18080
 
 Вставьте ссылку VLESS-подписки, нажмите **«Загрузить подписку»**, выберите сервер (или оставьте «Авто») и включите VPN. Кнопка проверки IP покажет текущий адрес выхода.
 
-> Берегите приватный ключ подписи (`build/keys/private.pem`): любой, у кого он есть, может подписать root-`pkg.tar.gz` для вашего ТВ. Ключ лежит только в локальной папке `build/` и не попадает в git.
+> Берегите `build/keys/`: `private.pem` подписывает root-`pkg.tar.gz` для Tizen 6.0+, а `tizen4-author.p12` подписывает WGT для Tizen 4.x. Оба лежат только в локальной папке `build/` и не попадают в git.
 
 ## 🔧 Сборка из исходников
 
 ```bash
-./scripts/build.sh
+./scripts/build.sh            # полная сборка: Go ARM + C# + archive-root + дерево Tizen 4.0 WGT
+./scripts/build.sh --tizen4   # только Tizen 4.0: Go ARM + копия WGT + JS payload (без .NET)
 ```
 
 Переменные окружения:
@@ -178,7 +234,7 @@ http://<TV_IP>:18080
 |-------------|--------------|----------------------------------------------|
 | `OUT_DIR`   | `./build`    | Каталог сборки                               |
 | `GO`        | `go`         | Бинарь Go 1.27+                              |
-| `DOTNET`    | `dotnet`     | .NET 8 SDK                                   |
+| `DOTNET`    | `dotnet`     | .NET 8 SDK (только полный режим)             |
 
 Результат:
 
@@ -186,11 +242,16 @@ http://<TV_IP>:18080
 build/
 ├── tv/                  # заливается в /opt/usr/home/owner/share/samxraytv
 │   ├── samxraytv        # Go ARM-бинарь (ELF 32-bit ARM EABI5)
-│   ├── goloader.dll     # ELF-трамплин
+│   ├── elfloader.js     # Tizen 4.x JS ELF-загрузчик
+│   ├── samxray-service.js # копия сервиса Tizen 4.x (для samxraytv.service)
+│   ├── samxraytv.service  # Tizen 4.x systemd --user юнит
+│   ├── goloader.dll     # ELF-трамплин (Tizen 6.0+)
 │   ├── samxraytv-boot.dll / .runtimeconfig.json
 │   ├── samxraytv-proxy.dll / .runtimeconfig.json
 │   ├── watchdog.sh
 │   └── ads_hosts
+├── tizen4/
+│   └── wgt/             # исходники WGT rootprobe4 (config.xml, icon, service.js)
 ├── aroot/               # заливается в .../samxraytv/aroot
 │   ├── pkg.tar.gz       # root-пакет (внутри launch.sh)
 │   ├── pkg.tar.gz.signature
@@ -199,7 +260,7 @@ build/
 │   ├── sdb_launch.sh
 │   └── SamsungTvArchiveRoot.dll / .runtimeconfig.json
 ├── cs/                  # промежуточный вывод .NET
-└── keys/                # RSA-ключи, сгенерированные scripts/sign.sh (НЕ КОММИТИТЬ)
+└── keys/                # сгенерированные сертификаты/ключи (НЕ КОММИТИТЬ)
 ```
 
 Тесты:
@@ -208,7 +269,7 @@ build/
 cd client && go test ./...
 ```
 
-Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключ подписи генерируется локально на машине пользователя и никуда не уходит.
+Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `build/tizen4`, `tizen4`, `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключи и сертификаты генерируются локально на машине пользователя и никуда не уходят.
 
 ## 🖥 Использование
 
@@ -243,6 +304,24 @@ curl -s -X POST http://<TV_IP>:18080/api/toggle -d '{"enabled":true}'
 
 Если на рабочей машине настроен HTTP-прокси, для локальных адресов добавляйте к `curl` `--noproxy '*'`.
 
+### Root-сервис Tizen 4.x (`:18734`)
+
+На Tizen 4.x фоновый сервис — это ещё и небольшой root HTTP-эндпоинт, слушающий LAN (защищён только тем, что вы в локальной сети):
+
+| Эндпоинт | Описание |
+|----------|----------|
+| `GET /diag` | Диагностика сервиса: `uid`, `gid`, `root=true`, `node`, `cwd`, `uptime`, `label`, pid/порт приложения |
+| `GET /read?path=<abs>` | Прочитать файл с ТВ |
+| `GET /write?path=<abs>&data=<text>` | Записать текстовый файл на ТВ |
+| `GET /exec?cmd=<shell>` | Выполнить команду от root через `/bin/sh -c` (таймаут 15 с, лимит вывода 1 МиБ) |
+
+Примеры:
+
+```bash
+curl --noproxy '*' http://<TV_IP>:18734/diag
+curl --noproxy '*' -G --data-urlencode 'cmd=df -h /opt' http://<TV_IP>:18734/exec
+```
+
 ### Файлы на ТВ
 
 Всё лежит в `/opt/usr/home/owner/share/samxraytv/`:
@@ -250,38 +329,49 @@ curl -s -X POST http://<TV_IP>:18080/api/toggle -d '{"enabled":true}'
 | Путь                 | Описание                                                          |
 |----------------------|-------------------------------------------------------------------|
 | `samxraytv`          | Go ARM-бинарь (встроенный xray-core)                              |
-| `goloader.dll`       | ARMv7 ELF-трамплин                                                |
-| `samxraytv-boot.dll` | Boot-хук: SDB-инъекция через локальный порт 26101                  |
-| `samxraytv-proxy.dll`| LAN-прокси `:26102 → 127.0.0.1:26101`                              |
-| `watchdog.sh`        | Root-супервизор, запускается через `sh -c` (UEP режет неподписанные скрипты) |
-| `launch.sh`          | Root-entry point (внутри подписанного `aroot/pkg.tar.gz`)          |
+| `elfloader.js`       | Tizen 4.x чистый JS ELF-загрузчик (`0xb7001000`, хуки libc)       |
+| `samxray-service.js` | Копия сервиса Tizen 4.x, запускаемая `samxraytv.service`          |
+| `goloader.dll`       | Tizen 6.0+ ARMv7 ELF-трамплин                                     |
+| `samxraytv-boot.dll` | Tizen 6.0+ boot-хук: SDB-инъекция через локальный порт 26101      |
+| `samxraytv-proxy.dll`| Tizen 6.0+ LAN-прокси `:26102 → 127.0.0.1:26101`                  |
+| `watchdog.sh`        | Tizen 6.0+ root-супервизор, запускается через `sh -c` (UEP режет неподписанные скрипты) |
+| `launch.sh`          | Tizen 6.0+ root-entry point (внутри подписанного `aroot/pkg.tar.gz`) |
 | `ads_hosts`          | Рекламный hosts-файл, bind-mount поверх `/etc/hosts` в init netns  |
 | `aroot/`             | `pkg.tar.gz`, подпись, `public.pem`, payload DLL, `sdb_launch.sh`  |
+| `geoip.dat.gz`, `geosite.dat.gz` | Tizen 4.x сжатые geo-данные, распаковываются в `/tmp/samxray-geo` |
+| `geoip.dat`, `geosite.dat` | Tizen 6.0+ geo-базы для правил маршрутизации xray           |
 | `state.json`         | `enabled`, `selected`, `subURL`                                    |
 | `meta.json`          | Кэш метаданных подписки и разобранных серверов                     |
-| `geoip.dat`, `geosite.dat` | Geo-базы для правил маршрутизации xray                       |
+| `config.json`        | Сгенерированный конфиг xray                                        |
 | `xray.log`           | Лог ошибок xray (уровень `warning`; `access: none`)                |
-| `app.log`, `daemon.out`, `watchdog.log`, `rootboot.log` | Логи приложения, goloader, watchdog и root-запуска |
+| `app.log`, `daemon.out`, `watchdog.log`, `rootboot.log` | Логи приложения, загрузчика, watchdog и root-запуска |
+| `app.pid`            | PID приложения Tizen 4.x, пишется сервисом                        |
 
 ### Пользовательские systemd-юниты
 
-- `samxraytv-boot.service` — oneshot на `basic.target`; запускает `samxraytv-boot.dll <TV_IP>`, который инжектит команду archive-root в локальный SDB-демон.
-- `samxraytv-proxy.service` — TCP-прокси с автоперезапуском, публикующий SDB `26101` на `:26102` для доступа из LAN.
+- **Tizen 4.x** — `samxraytv.service` (`Type=simple`, `Restart=always`, `RestartSec=5`, `WantedBy=default.target`):
+  ```ini
+  [Service]
+  ExecStart=/usr/bin/node -e "eval(require('fs').readFileSync('/opt/usr/home/owner/share/samxraytv/samxray-service.js','utf8'))"
+  ```
+- **Tizen 6.0+** — `samxraytv-boot.service` (oneshot на `basic.target`; запускает `samxraytv-boot.dll <TV_IP>`, который инжектит команду archive-root в локальный SDB-демон) и `samxraytv-proxy.service` (TCP-прокси с автоперезапуском, публикующий SDB `26101` на `:26102` для доступа из LAN).
 
 Ручное управление из SDB-shell:
 
 ```bash
-systemctl --user status samxraytv-boot.service samxraytv-proxy.service
-systemctl --user restart samxraytv-proxy.service
+systemctl --user status samxraytv.service                     # Tizen 4.x
+systemctl --user status samxraytv-boot.service samxraytv-proxy.service   # Tizen 6.0+
+systemctl --user restart samxraytv.service
 ```
 
 ### Watchdog и устойчивость
 
 - Каждые 6 секунд проверяет `http://127.0.0.1:18080/api/status` с таймаутом 4 секунды.
-- Перезапускает `goloader.dll → samxraytv`, если процесс пропал или панель не отвечает (пауза 10 секунд).
-- Перед стартом нового экземпляра убивает лишние goloader-процессы (по `/proc/<pid>/cmdline`).
+- Перезапускает приложение, если процесс пропал или панель не отвечает (пауза 10 секунд).
+- Перед стартом нового экземпляра убивает лишние процессы загрузчика (по `/proc/<pid>/cmdline`).
 - Обрезает `xray.log` и `daemon.out` при размере больше 5 МиБ.
 - Запускает Go-приложение с `GOMEMLIMIT=450MiB` и `GODEBUG=asyncpreemptoff=1` — против скачков памяти и async-preemption абортов на ARMv7-ядре ТВ.
+- На Tizen 4.x WGT-сервис держит собственный цикл супервизора и перезапускает `samxraytv` через `elfloader.js`; логи: `/tmp/rootprobe-service.log`, `/tmp/rootprobe-escalate.log`, `/tmp/rootprobe-ready.log`.
 
 ### Формат подписки и протоколы
 
@@ -303,33 +393,65 @@ SamXrayTV ожидает VLESS-подписку. Ответ может быть:
 ## ❓ FAQ
 
 <details>
-<summary><b>Почему запрос подписки использует User-Agent «Happ»?</b></summary>
+<summary><b>Почему запрос подписки использует <code>User-Agent: v2rayN/7.0</code>?</b></summary>
 
-Многие панели VLESS-подписок ожидают Happ-совместимый клиент (`User-Agent: Happ/4.8.17/Linux/...` и `X-Bundle-ID: su.happ.desktop.linux`) и иначе отвечают 403 или пустым списком. SamXrayTV сохраняет этот протокольный handshake для совместимости; к самому приложению Happ это отношения не имеет.
+SamXrayTV отправляет обычный User-Agent `v2rayN/7.0` без `X-HWID` и Happ-заголовков. Панели, которые привязывают слот устройства к Happ-заголовкам, возвращают вендорский JSON (и при этом сжигают один слот устройства на каждый ТВ); с обычным UA та же ссылка подписки отдаёт нормальный Base64-список `vless://`, который `client/sub.go` уже разбирает. Слот устройства не расходуется.
 </details>
 
 <details>
 <summary><b>Зачем нужен root?</b></summary>
 
-Сетевой стек ТВ управляется `iptables`, а `/etc/hosts` живёт в mount-namespace init-процесса. И то, и другое требует uid 0. Boot-хук использует публичную технику `samsung-tv-root` archive-root: `.NET`-payload (public domain) просит `sdbd-tarlauncher` выполнить пакет, подписанный вашим локально сгенерированным ключом. DLL лежит в `payloads/`, а `payloads/SamsungTvArchiveRoot.cs` не изменён, кроме шапки-комментария.
+Сетевой стек ТВ управляется `iptables`, а `/etc/hosts` живёт в mount-namespace init-процесса. И то, и другое требует uid 0.
+
+- Tizen 6.0+: boot-хук использует публичную технику `samsung-tv-root` archive-root: `.NET`-payload (public domain) просит `sdbd-tarlauncher` выполнить пакет, подписанный вашим локально сгенерированным ключом.
+- Tizen 4.x: подписанный WGT-сервис `rootprobe4` эскалируется в памяти (патч стаба `getuid` в libc + скан `/dev/sdp_mem`) и загружает Go-бинарник через `elfloader.js`; `systemd --user` юнит стартует его при загрузке.
 </details>
 
 <details>
 <summary><b>Всё ли вернётся после перезагрузки ТВ?</b></summary>
 
-Да. `samxraytv-boot.service` запускается пользовательским юнитом при загрузке, инжектит команду в локальный SDB-демон, восстанавливает root через `archive-root`, монтирует рекламный hosts и стартует watchdog, который поднимает `samxraytv` с сохранённой подпиской и выбором сервера. Компьютер не нужен.
+Да.
+- Tizen 6.0+: `samxraytv-boot.service` запускается пользовательским юнитом при загрузке, инжектит команду в локальный SDB-демон, восстанавливает root через `archive-root`, монтирует рекламный hosts и стартует watchdog, который поднимает `samxraytv` с сохранённой подпиской и выбором сервера.
+- Tizen 4.x: `samxraytv.service` (`systemd --user`) стартует root-сервис, который эскалируется, распаковывает geo-данные и запускает `samxraytv` через `elfloader.js`. Проверено на `UE43NU7400`: `:18734` и `:18080` поднимаются через ~18 с после холодной перезагрузки без компьютера.
 </details>
 
 <details>
-<summary><b>Почему watchdog запускается через `sh -c ". watchdog.sh"`?</b></summary>
+<summary><b>Почему в Tizen 4.x используется systemd-юнит, а не WGT-сервис с <code>on-boot="true"</code>?</b></summary>
+
+На проверенном ТВ `T-MSLDEUC-1360.0` / Tizen 4.0 WGT объявляет `on-boot="true" auto-restart="true"`, но сервис не запускается загрузочным путём ТВ (через 90 с `:18734` всё ещё закрыт). Пользовательский `systemd` Tizen (`--user`, uid 5001, `XDG_RUNTIME_DIR=/run/user/5001`) надёжно запускает тот же сервис, поэтому установщик пишет `samxraytv.service` в `~/.config/systemd/user/default.target.wants/`. Юнит запускает `node -e "eval(require('fs').readFileSync('.../samxray-service.js','utf8'))"`, потому что UEP отклоняет `node <file>` (`[uep][nodejs] the file is NOT signed!!`).
+</details>
+
+<details>
+<summary><b>Что с Tizen 5.x?</b></summary>
+
+Универсального публичного root по состоянию на 2026 нет. 4.x WGT-проба не достаёт cred на Tizen 5.0: cred живёт в заблокированном окне `0x40000000–0x60000000`, тогда как `/dev/sdp_mem` отдаёт только `0x60000000–0x80000000`. Установщик печатает известные исследовательские маршруты:
+- `fabge/musel-tizen-research` — заимствование указателя cred у uid-0 воркера (`task_struct + 0x26c`) + `capset`, volatile на загрузку, без готового инструмента;
+- только 2019 Muse.M (например, `GQ65Q70RGTXZG`, `T-MSMDEUC-1500.9`) — `Luminger/samsung-tv-usb-root` (exFAT USB-эксплойт, AGPL-3.0).
+
+`--try-tizen5` / `-TryTizen5` ставит тот же `rootprobe4` WGT для диагностики. Если скан успешен на вашей прошивке — установщик продолжится, иначе остановится с диагностикой.
+</details>
+
+<details>
+<summary><b>Root-сервис или панель Tizen 4.x не отвечают — что проверить?</b></summary>
+
+```bash
+curl --noproxy '*' http://<TV_IP>:18734/diag          # root-сервис
+curl --noproxy '*' http://<TV_IP>:18080/api/status    # VPN-панель
+```
+
+На ТВ смотрите `/tmp/rootprobe-service.log`, `/tmp/rootprobe-escalate.log`, `/tmp/rootprobe-ready.log` и `/opt/usr/home/owner/share/samxraytv/app.log`. Запустить сервис вручную: `tizen run -p rootprobe4.Service -s <TV_IP>:26101` или `systemctl --user restart samxraytv.service`. Конфликт подписи при переустановке (`install failed[118012]`) означает, что уже стоит `rootprobe4`, собранный другим сертификатом — установщик запускает существующий сервис.
+</details>
+
+<details>
+<summary><b>Почему watchdog запускается через <code>sh -c ". watchdog.sh"</code>?</b></summary>
 
 Tizen UEP отказывается исполнять неподписанные файлы скриптов (`[uep][bash] the file is NOT signed!!`). Сорсинг скрипта через `sh -c` обходит это так же, как SDB-инъекция. Скрипт сам пишет свой pid в `watchdog.pid`, поэтому работает только один супервизор.
 </details>
 
 <details>
-<summary><b>Панель не отвечает на `http://&lt;TV_IP&gt;:18080` — что проверить?</b></summary>
+<summary><b>Панель не отвечает на <code>http://&lt;TV_IP&gt;:18080</code> — что проверить?</b></summary>
 
-Сначала логи на ТВ:
+Сначала логи на ТВ (для Tizen 6.0+):
 
 ```bash
 cat /opt/usr/home/owner/share/samxraytv/rootboot.log
@@ -347,15 +469,18 @@ cat /opt/usr/home/owner/share/samxraytv/app.log
 </details>
 
 <details>
-<summary><b>Где ключ подписи сборки?</b></summary>
+<summary><b>Где ключи подписи?</b></summary>
 
-`build/keys/private.pem` генерируется `scripts/sign.sh` (Linux) или `scripts/install.ps1` (Windows) при первой установке (вызывается автоматически; после локального `scripts/build.sh` используется, если ключ уже есть). Он игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключ и подпись: ваша машина генерирует свой `private.pem` и подписывает `pkg.tar.gz` перед пушем. Сохраните ключ, если планируете обновлять ТВ позже: ТВ проверяет пакеты по парному `aroot/public.pem`.
+- **Tizen 6.0+**: `build/keys/private.pem` генерируется `scripts/sign.sh` (Linux) или `scripts/install.ps1` (Windows) при первой установке. ТВ проверяет пакеты по парному `aroot/public.pem`.
+- **Tizen 4.x**: `build/keys/tizen4-author.p12` + `tizen4.pwd` создаются через Tizen CLI и регистрируются как security-профиль `samxraytv`; WGT подписывается этим сертификатом.
+
+Всё содержимое `build/keys/` игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключи и подписи: ваша машина генерирует их локально. Сохраните ключи, если планируете обновлять ТВ позже.
 </details>
 
 <details>
 <summary><b>Можно ли сменить порт панели или каталог?</b></summary>
 
-Да. Go-бинарь принимает `-dir <workdir>`, `-listen <addr>` и `-no-iptables` (для отладки). Root-скрипты рассчитывают на стандартный путь `/opt/usr/home/owner/share/samxraytv`; при переносе поменяйте `H=` в `root/launch.sh` и `root/watchdog.sh` и пересоберите подписанный пакет.
+Да. Go-бинарь принимает `-dir <workdir>`, `-listen <addr>` и `-no-iptables` (для отладки). Root-скрипты рассчитывают на стандартный путь `/opt/usr/home/owner/share/samxraytv`; при переносе поменяйте `H=` в `root/launch.sh`, `root/watchdog.sh` и `APP_DIR` в `tizen4/wgt/service/service.js`, затем пересоберите.
 </details>
 
 <details>
@@ -368,9 +493,9 @@ xray настроен на `"logLevel": "warning"`, `"access": "none"`, ошиб
 
 1. Форкните репозиторий и создайте ветку.
 2. Держите Go-клиент в `client/` самодостаточным; перед PR запускайте `cd client && go test ./...`.
-3. Root-скрипты должны быть POSIX `sh`-совместимыми и безопасными для Tizen (никаких исполняемых неподписанных файлов скриптов).
+3. Root-скрипты должны быть POSIX `sh`-совместимыми и безопасными для Tizen (никаких исполняемых неподписанных файлов скриптов). Держите `tizen4/` самодостаточным: `service.js` содержит `SCAN_B64`/`STUB`, чьи байты сверяются с `tizen4/payload/*.bin` в `scripts/build.sh`.
 4. Никогда не коммитьте реальные IP ТВ, ссылки подписок, адреса серверов, ключи подписи и личные пути — только плейсхолдеры и переменные окружения.
-5. Если меняете `root/launch.sh`, пересоберите проект через `scripts/build.sh`, чтобы `pkg.tar.gz` был переподписан.
+5. Если меняете `root/launch.sh`, пересоберите проект через `scripts/build.sh`, чтобы `pkg.tar.gz` был переподписан. Если меняете `tizen4/`, запустите `scripts/build.sh --tizen4` и переустановите WGT.
 
 ## 🙏 Благодарности
 

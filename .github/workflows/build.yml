@@ -41,6 +41,7 @@ jobs:
           path: |
             build/tv/
             build/aroot/
+            build/tizen4/
           if-no-files-found: error
 
   release:

@@ -86,6 +86,9 @@ func applyIPTables(serverIPs []string) error {
 	for _, ip := range serverIPs {
 		natRules = append(natRules, []string{"-d", ip + "/32", "-j", "RETURN"})
 	}
+	// The dns-in inbound resolves through direct freedom outbound to dnsServerIP;
+	// leaving 1.1.1.1 inside the UDP 53 redirect would loop DNS back into xray.
+	natRules = append(natRules, []string{"-d", dnsServerIP + "/32", "-j", "RETURN"})
 	natRules = append(natRules,
 		[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(dnsInboundPort)},
 		[]string{"-p", "tcp", "-j", "REDIRECT", "--to-ports", strconv.Itoa(redirectPort)},

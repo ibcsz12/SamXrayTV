@@ -1,0 +1,13 @@
+[Unit]
+Description=SamXrayTV root service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node -e "eval(require('fs').readFileSync('/opt/usr/home/owner/share/samxraytv/samxray-service.js','utf8'))"
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+KillMode=process
+
+[Install]
+WantedBy=default.target

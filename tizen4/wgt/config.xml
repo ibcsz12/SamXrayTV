@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://rootprobe4.local/app" version="1.0.1" viewmodes="maximized">
+  <tizen:application id="rootprobe4.Main" package="rootprobe4"
+                     required_version="3.0"/>
+  <feature name="http://tizen.org/feature/web.service"/>
+  <content src="index.html"/>
+  <icon src="icon.png"/>
+  <name>rootprobe4</name>
+  <tizen:profile name="tv-samsung"/>
+  <tizen:setting hwkey-event="enable" screen-orientation="landscape"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+  <tizen:privilege name="http://tizen.org/privilege/application.info"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.window"/>
+  <access origin="http://127.0.0.1:18734" subdomains="false"/>
+  <access origin="http://127.0.0.1:18735" subdomains="false"/>
+  <tizen:service id="rootprobe4.Service" type="ui" on-boot="true" auto-restart="true">
+    <tizen:content src="service/service.js"/>
+    <tizen:name>Local probe service</tizen:name>
+    <tizen:description>Local probe service</tizen:description>
+  </tizen:service>
+</widget>

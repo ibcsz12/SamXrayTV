@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -60,18 +58,9 @@ type SubMeta struct {
 }
 
 func subUA() string {
-	// User-Agent expected by Happ-compatible subscription panels; parity digit tracks MSK day.
-	now := time.Now().UTC().Add(3 * time.Hour)
-	parity := "6"
-	if now.Day()%2 == 1 {
-		parity = "5"
-	}
-	return "Happ/4.8.17/Linux/2612041646" + parity + "96"
-}
-
-func deviceHWID() string {
-	sum := sha256.Sum256([]byte("samxraytv-device-v1"))
-	return hex.EncodeToString(sum[:8])
+	// Plain client UA: panels that gate device slots on Happ/X-HWID headers return a raw
+	// vless list here instead of vendor JSON, so the TV does not burn a device slot.
+	return "v2rayN/7.0"
 }
 
 func fetchSubscription(subURL string) (*SubMeta, error) {
@@ -82,14 +71,6 @@ func fetchSubscription(subURL string) (*SubMeta, error) {
 	req.Header.Set("User-Agent", subUA())
 	req.Header.Set("Connection", "close")
 	req.Header.Set("Accept", "*/*")
-	req.Header.Set("X-Device-Locale", "ru")
-	req.Header.Set("X-HWID", deviceHWID())
-	req.Header.Set("X-Device-OS", "Linux")
-	req.Header.Set("X-Ver-OS", "Tizen 6.0")
-	req.Header.Set("X-Device-model", "Samsung Smart TV")
-	req.Header.Set("X-Bundle-ID", "su.happ.desktop.linux")
-	req.Header.Set("X-API-Version", "1.0")
-	req.Header.Set("X-App-Version", "4.8.17")
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)

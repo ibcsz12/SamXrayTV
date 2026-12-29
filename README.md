@@ -16,34 +16,71 @@
 
 # SamXrayTV
 
-**SamXrayTV** is a lightweight, self-contained VLESS VPN client for Samsung Tizen Smart TVs. It runs [xray-core](https://github.com/XTLS/Xray-core) directly on the TV, intercepts the TV's outbound traffic with `iptables`, exposes a small responsive web panel on port `18080`, blocks ads with a hosts file, and comes back automatically after a reboot — including a root boot hook, a signed archive-root payload and a health-checking watchdog.
+**SamXrayTV** is a lightweight, self-contained VLESS VPN client for Samsung Tizen Smart TVs. It runs [xray-core](https://github.com/XTLS/Xray-core) directly on the TV, intercepts the TV's outbound traffic with `iptables`, exposes a small responsive web panel on port `18080`, blocks ads with a hosts file, and comes back automatically after a reboot.
+
+Root access is obtained by one of two routes, picked automatically from the TV's Tizen version:
+
+- **Tizen 4.x** — a signed `rootprobe4` WGT service escalates to uid 0 in memory, loads the Go binary through a JavaScript ELF loader (`elfloader.js`), and a `systemd --user` unit starts it at cold boot.
+- **Tizen 6.0+** — a user unit injects a command into the local SDB daemon, the public `archive-root` route runs a signed `pkg.tar.gz` payload as root, and a watchdog launches the Go binary through `goloader.dll`.
+- **Tizen 5.x** — no universal public root exists; the installer prints the known research routes (`--try-tizen5` runs the 4.x probe for diagnostics only).
 
 No PC on the network is required at runtime: everything is installed on the TV once and started from Tizen's own user session at boot.
 
 ## ✅ Tested Firmware
 
-Root bootstrap depends on the firmware still allowing the `archive-root` route through `sdbd-tarlauncher`; Samsung has closed it on newer firmware. The configuration below is verified end-to-end:
-
 | Model | Year | Tizen | Status | Notes |
 |-------|------|-------|--------|-------|
+| `UE43NU7400` | 2018 | 4.0 | ✅ Works | `rootprobe4` WGT service (uid 0), JS ELF loader, `systemd --user` cold-boot unit, web panel and VPN verified |
 | `UE43AU7170UXRU` | 2021 | 6.0 | ✅ Works | install over SDB, watchdog recovery after `kill -9` (~14 s), web panel and VPN verified |
 
-If your model/firmware is not listed, run the installer and check `rootboot.log` on the TV — an `archive-root` / `sdbd-tarlauncher` error means the firmware does not allow the root route.
+The Tizen 6.0 route depends on the firmware still allowing `archive-root` through `sdbd-tarlauncher`; Samsung has closed it on newer firmware. If your model/firmware is not listed, run the installer — it reads `platform_version` from `sdb capability` first and reports which route applies.
 
 ## ✨ Features
 
-- **Native VLESS client** — powered by `xray-core` (`v26.12.22`), no external app or runtime dependencies beyond the .NET runtime already present on Tizen.
+- **Native VLESS client** — powered by `xray-core` (`v26.12.22`), no external app or runtime dependencies beyond the runtimes already present on Tizen.
 - **Subscription support** — fetches VLESS subscription URLs (plain text or Base64 list, gzip supported), parses server metadata, traffic counters, expiry, announcements and support links.
-- **Multiple transports & security** — TCP (raw), WebSocket, gRPC, HTTP/2 and TLS/Reality, including `xtls-rprx-vision` flow and `leastPing` auto-selection balancer.
+- **Multiple transports & security** — TCP (raw), WebSocket, gRPC, HTTP/2 and TLS/Reality, including `xtls-rprx-vision` flow and `leastPing` auto-selection balancer. Unsupported nodes in a mixed subscription are skipped instead of breaking the whole list.
 - **Automatic best-server mode** — leave the server selection at `Auto` and xray's observatory balancer picks the lowest-latency node every 30 s.
+- **Automatic root route by Tizen version** — the installer gates on `platform_version` before building, signing or pushing anything:
+  - `4.x` → WGT `rootprobe4` + JS ELF loader;
+  - `5.x` → research guide (no false promises);
+  - `6.0+` → SDB injection + dotnet `goloader`.
 - **Transparent traffic interception** — `iptables` NAT chains `SAMXRAYTV` / `SAMXRAYTV_F` redirect TV traffic to local xray inbound ports; private networks and Russian domains/geo-IPs go direct.
 - **Ad blocking** — a curated `ads_hosts` file is bind-mounted over `/etc/hosts` in the init mount namespace.
 - **Web control panel** — responsive Russian/English-friendly UI on `:18080` with server list, one-tap VPN toggle, IP check, latency test and live log.
-- **Survives reboots** — Tizen user systemd units start a small boot hook that injects a command into the local SDB daemon, restores root via the public `archive-root` route, and starts the app automatically.
+- **Survives reboots** — Tizen user systemd units start the root service on both routes (WGT service on Tizen 4.x, boot hook on Tizen 6.0+).
 - **Self-healing** — root watchdog checks the web panel every 6 seconds, restarts the app on crash/hang, caps logs at 5 MiB, and tunes the Go runtime for low-memory TV environments (`GOMEMLIMIT=450MiB`, `GODEBUG=asyncpreemptoff=1`).
 - **No hard-coded secrets** — all IPs, subscription URLs, keys and paths are configurable or generated locally at build time.
 
 ## 🧭 How It Works
+
+| Tizen | Root route | Boot persistence |
+|-------|------------|------------------|
+| 4.x | `rootprobe4` WGT service → in-memory `libc` `getuid` patch → `/dev/sdp_mem` scan → `elfloader.js` maps the Go ELF at `0xb7001000` | `samxraytv.service` (user unit) |
+| 5.x | No universal public root; research routes only | — |
+| 6.0+ | SDB package-name injection → `SamsungTvArchiveRoot.dll` → signed `pkg.tar.gz` → `goloader.dll` | `samxraytv-boot.service` + `samxraytv-proxy.service` |
+
+### Tizen 4.x route
+
+```
+TV boot
+  └─ systemd --user (owner, uid 5001)
+       └─ samxraytv.service
+            └─ /usr/bin/node -e "eval(fs.readFileSync('.../samxray-service.js'))"
+                 ├─ node -e sandbox probe → /dev/sdp_mem scan → uid 0 (in-memory libc getuid patch)
+                 ├─ HTTP :18734  /diag /read /write /exec (root shell for install/repair)
+                 ├─ spawns samxraytv through elfloader.js (uid 0, mapped at 0xb7001000)
+                 └─ HTTP :18080  web panel + API
+                      └─ xray-core + iptables NAT/FILTER SAMXRAYTV / SAMXRAYTV_F
+```
+
+1. **WGT package** — `tizen4/wgt/` holds `rootprobe4.Main` (a minimal UI page) and `rootprobe4.Service` (the Node service). The installer signs and installs it with the Tizen CLI.
+2. **Escalation** — `service.js` writes a small child script into `/dev/sdp_mem`, locates `libc-2.24.so` / `getuid`, and patches its syscall stub in memory so the current process becomes uid 0. The service then loads the Go binary through `elfloader.js`, a pure-JS ELF loader that maps the static ARM binary at `0xb7001000`.
+3. **Cold boot** — Tizen's TV `on-boot="true"` service attribute is unreliable on 4.0, so the installer also writes `/opt/usr/home/owner/.config/systemd/user/samxraytv.service`. The unit runs the service via `node -e "eval(require('fs').readFileSync(...))"` (Tizen's UEP blocks `node <unsigned-file>` but allows the inline eval), and `Restart=always` keeps it alive. `systemd --user` is already running with `HOME=/opt/usr/home/owner` and `XDG_RUNTIME_DIR=/run/user/5001`.
+4. **Geo data** — `geoip.dat.gz` / `geosite.dat.gz` are unpacked into `/tmp/samxray-geo` and symlinked into the app directory by the service (`ensureGeo()`).
+5. **Runtime** — the service also owns `:18080`, waits for the panel `/api/status`, restarts the app if it dies, and exposes `/diag`, `/read?path=`, `/write?path=` and `/exec?cmd=` on `:18734` for install/repair.
+
+### Tizen 6.0+ route
 
 ```
 TV boot
@@ -66,27 +103,36 @@ TV boot
 4. **VPN** — `samxraytv` loads `state.json` / `meta.json`, builds an xray config from the selected subscription server, starts an embedded xray instance and installs `iptables` redirect rules. When the VPN is disabled, the chains are removed cleanly.
 5. **SDB proxy** — `samxraytv-proxy.dll` (user unit) keeps the TV's local SDB port reachable from the LAN on `:26102` so the owner can reconnect with `sdb` at any time.
 
-
 ## 📋 Requirements
 
 **TV**
-- Samsung Tizen TV with Developer Mode enabled and SDB network access (tested on a 2021 `UE43AU7170` Crystal UHD model; firmware must allow the archive-root route and unsigned `.NET Core 3.1` assemblies).
-- Tizen's built-in `/usr/bin/dotnet` runtime, `vconftool`, `iptables` and `curl` (all standard on Tizen 6.0+ / supported firmware).
-- The `aroot` route requires `sdbd-tarlauncher` with the `archive-root` capability provided by `SamsungTvArchiveRoot.dll`.
+- Samsung Tizen TV with Developer Mode enabled and SDB network access on Tizen **4.x or 6.0+** (Tizen 5.x has no universal public root).
+  - Tizen 6.0+: firmware must allow the `archive-root` route and unsigned `.NET Core 3.1` assemblies; `/usr/bin/dotnet`, `vconftool`, `iptables` and `curl` are required.
+  - Tizen 4.x: `/usr/bin/node` (Node 4.4+), `iptables` and `curl`; the root service is a signed WGT plus a `systemd --user` unit.
 
 **Installing a prebuilt release (Linux)**
-- `openssl`, `curl`, `tar` and Samsung `sdb` (standalone or from Tizen Studio). No Go or .NET toolchain is required.
+- `openssl`, `curl`, `tar`, `gzip` and Samsung `sdb` (standalone or from Tizen Studio).
+- Tizen 4.x also needs the Tizen CLI (`tizen`) and a security profile: pass `--tizen /path/to/tizen`, `--tizen-profile NAME`, or set `TIZEN=...`. The installer creates a local author certificate in `build/keys/` on first run.
+- No Go or .NET toolchain is required.
 
 **Installing from Windows**
 - PowerShell 5.1+ (built into Windows 10/11) or PowerShell 7+; native `curl.exe` and `tar.exe` (Windows 10 build 17063+ / Windows 11); `sdb.exe` from Tizen Studio. OpenSSL, Go and .NET SDK are not required.
+- Tizen 4.x also needs `tizen.bat` from Tizen Studio: pass `-Tizen <path>` or set `$env:TIZEN` (default `C:\tizen-studio\tools\ide\bin\tizen.bat`). Gzip is done in .NET, no external tool needed.
 
 **Build host (Linux)**
 - Go **1.27+** (module uses `go 1.27` and a `xray-core` pseudo-version resolved through the Go module proxy).
 - .NET SDK **8.0** with the `netcoreapp3.1` targeting pack (NuGet `microsoft.netcore.app.ref` restores automatically; build with `CheckEolTargetFramework=false`, already set in the `.csproj` files).
 - `openssl`, `tar`, `base64`, `curl`.
 - Samsung `sdb` (standalone or from Tizen Studio).
+- `tizen` CLI (Tizen Studio) only for the Tizen 4.x WGT route.
 
 ## 🚀 Quick Start
+
+The installer reads `platform_version` from `sdb capability` first and dispatches before any build/sign/push:
+
+- `4.x` → `rootprobe4` WGT + JS ELF loader + `samxraytv.service`
+- `5.x` → research guide printed and exit code `3` (use `--try-tizen5` / `-TryTizen5` to run the 4.x probe for diagnostics)
+- `6.0+` → archive-root + `goloader`
 
 ### Option A — prebuilt release (no Go / .NET needed)
 
@@ -108,11 +154,12 @@ cd samxraytv-v*
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
 ```
 
-The archive already contains the compiled `samxraytv` ARM binary, all `.dll` assemblies, root scripts and both installers (`install.sh`, `install.ps1`). On the first run the installer generates your personal `build/keys/private.pem`, signs `pkg.tar.gz` and pushes everything over SDB. On Linux only `openssl`, `curl`, `tar` and `sdb` are needed; on Windows only PowerShell with built-in .NET crypto, native `curl.exe`/`tar.exe` and `sdb.exe` — no OpenSSL, Go or .NET SDK.
+The archive contains the compiled `samxraytv` ARM binary, all `.dll` assemblies, the Tizen 4.0 WGT sources (`tizen4/`), root scripts and both installers (`install.sh`, `install.ps1`). On the first run the installer generates your personal certificate/key in `build/keys/`, signs the payloads and pushes everything over SDB.
 
 `install.ps1` details:
 - RSA-2048 key generation and SHA-256 PKCS#1 signing use built-in `[System.Security.Cryptography.RSA]` (`.NET`), writing `private.pem` as PKCS#1 and `public.pem` as SubjectPublicKeyInfo PEM — byte-compatible with `scripts/sign.sh` / OpenSSL.
 - `sdb.exe` lookup order: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → standard Tizen Studio path `C:\tizen-studio\tools\sdb.exe`.
+- `tizen.bat` lookup order: `-Tizen <path>` → `$env:TIZEN` → `.\tizen.bat` → `C:\tizen-studio\tools\ide\bin\tizen.bat`.
 - Always calls native `curl.exe` (not the PowerShell `curl` alias) and writes generated `.sh`/`.service` files with LF line endings and UTF-8 without BOM.
 
 ### Option B — build from source
@@ -137,24 +184,32 @@ If `./sdb` is already in your `PATH`, just run:
 Useful variants:
 
 ```bash
-./scripts/install.sh <TV_IP> --skip-build        # reuse ./build (already built or unpacked from a release)
-./scripts/install.sh <TV_IP> --sdb ./sdb         # explicit sdb binary
+./scripts/install.sh <TV_IP> --skip-build          # reuse ./build (already built or unpacked from a release)
+./scripts/install.sh <TV_IP> --sdb ./sdb           # explicit sdb binary
+./scripts/install.sh <TV_IP> --tizen ./tizen       # explicit Tizen CLI (Tizen 4.x route)
+./scripts/install.sh <TV_IP> --tizen-profile NAME  # Tizen security profile (default: samxraytv)
+./scripts/install.sh <TV_IP> --try-tizen5          # Tizen 5.x: run the 4.x probe for diagnostics
 OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
 ```
 
 What the installer does, in order:
 
-1. Runs `scripts/build.sh` unless `--skip-build` is given:
-   - compiles the Go client for `linux/arm` (`GOARM=7`, static, entry at `0xb7001000`, stripped);
-   - builds the four C# projects (`samxraytv-boot`, `samxraytv-proxy`, `goloader`, `SamsungTvArchiveRoot`) for `netcoreapp3.1`;
-   - packs `root/launch.sh` into `pkg.tar.gz`.
-2. Runs `scripts/sign.sh`: generates `build/keys/private.pem` (RSA-2048) if missing, derives `aroot/public.pem`, signs `pkg.tar.gz` with SHA-256 and verifies the signature.
-3. Connects to the TV via `sdb` on port `26101` or `26102`.
-4. Creates `/opt/usr/home/owner/share/samxraytv` and pushes the runtime files, `watchdog.sh`, `ads_hosts`, `aroot/*` and the C# assemblies.
-5. Downloads `geoip.dat` and `geosite.dat` (Loyalsoldier `v2ray-rules-dat`) if they are not present locally and pushes them to the TV.
-6. Writes systemd user units `samxraytv-boot.service` and `samxraytv-proxy.service` to `/opt/usr/home/owner/.config/systemd/user/` and links them into `default.target.wants`.
-7. Triggers `sdb_launch.sh` through the SDB shell injection so `archive-root` runs `launch.sh` as root: mounts the ad-block hosts, starts the watchdog and the app.
-8. Waits for `http://<TV_IP>:18080/api/status` and prints the current status JSON.
+1. Connects to the TV via `sdb` on port `26101` or `26102` and reads `platform_version` from `sdb capability`.
+2. Dispatches by Tizen major version (4 / 5 / 6+).
+3. For **Tizen 4.x**:
+   - builds or reuses `build/tv` + `build/tizen4/wgt` (`--skip-build` reuses existing artifacts);
+   - downloads `geoip.dat` / `geosite.dat` if missing and gzips them;
+   - creates the local Tizen author certificate and security profile if missing, packages `rootprobe4.wgt`;
+   - installs the WGT (or starts an already installed `rootprobe4.Service` on signature conflict `118012`);
+   - waits for uid 0 on `:18734`, pushes `samxraytv`, `elfloader.js`, `samxray-service.js`, `samxraytv.service` and geo `.gz` files;
+   - writes `/opt/usr/home/owner/.config/systemd/user/samxraytv.service`, links it into `default.target.wants`, `chown 5001:100`, runs `systemctl --user daemon-reload`;
+   - waits for `http://<TV_IP>:18080/api/status`.
+4. For **Tizen 6.0+**:
+   - runs `scripts/build.sh` unless `--skip-build` is given (Go ARM + four C# projects + `pkg.tar.gz`);
+   - runs `scripts/sign.sh` (generates `build/keys/private.pem` if missing, signs `pkg.tar.gz`);
+   - pushes runtime files, `aroot/*`, geo data and systemd units `samxraytv-boot.service` / `samxraytv-proxy.service`;
+   - triggers `sdb_launch.sh` through the SDB shell injection so `archive-root` runs `launch.sh` as root;
+   - waits for `http://<TV_IP>:18080/api/status`.
 
 Then open the panel in a browser:
 
@@ -164,12 +219,13 @@ http://<TV_IP>:18080
 
 Paste your VLESS subscription URL, press **Загрузить подписку** (Load subscription), pick a server (or leave **Авто**), and flip the VPN toggle. The IP check button shows the current exit address.
 
-> Keep your private signing key (`build/keys/private.pem`) safe: anyone who has it can sign a root `pkg.tar.gz` for your TV. The key lives only in your local `build/` directory and is never committed.
+> Keep `build/keys/` safe: `private.pem` signs the Tizen 6.0+ root `pkg.tar.gz`, and `tizen4-author.p12` signs the Tizen 4.x WGT. Both live only in your local `build/` directory and are never committed.
 
 ## 🔧 Building from Source
 
 ```bash
-./scripts/build.sh
+./scripts/build.sh            # full build: Go ARM + C# + archive-root + Tizen 4.0 WGT tree
+./scripts/build.sh --tizen4   # Tizen 4.0 only: Go ARM + WGT copy + JS payload (no .NET needed)
 ```
 
 Environment variables:
@@ -178,7 +234,7 @@ Environment variables:
 |-------------|------------|----------------------------------------------|
 | `OUT_DIR`   | `./build`  | Output directory                             |
 | `GO`        | `go`       | Go 1.27+ binary                              |
-| `DOTNET`    | `dotnet`   | .NET 8 SDK binary                            |
+| `DOTNET`    | `dotnet`   | .NET 8 SDK binary (full mode only)           |
 
 Outputs:
 
@@ -186,11 +242,16 @@ Outputs:
 build/
 ├── tv/                  # push to /opt/usr/home/owner/share/samxraytv
 │   ├── samxraytv        # Go ARM binary (ELF 32-bit ARM EABI5)
-│   ├── goloader.dll     # ELF trampoline
+│   ├── elfloader.js     # Tizen 4.x JS ELF loader
+│   ├── samxray-service.js # Tizen 4.x service copy (used by samxraytv.service)
+│   ├── samxraytv.service  # Tizen 4.x systemd --user unit
+│   ├── goloader.dll     # ELF trampoline (Tizen 6.0+)
 │   ├── samxraytv-boot.dll / .runtimeconfig.json
 │   ├── samxraytv-proxy.dll / .runtimeconfig.json
 │   ├── watchdog.sh
 │   └── ads_hosts
+├── tizen4/
+│   └── wgt/             # rootprobe4 WGT source tree (config.xml, icon, service.js)
 ├── aroot/               # push to .../samxraytv/aroot
 │   ├── pkg.tar.gz       # root boot package (contains launch.sh)
 │   ├── pkg.tar.gz.signature
@@ -199,7 +260,7 @@ build/
 │   ├── sdb_launch.sh
 │   └── SamsungTvArchiveRoot.dll / .runtimeconfig.json
 ├── cs/                  # intermediate .NET build output
-└── keys/                # RSA key pair generated by scripts/sign.sh (DO NOT COMMIT)
+└── keys/                # generated certificates/keys (DO NOT COMMIT)
 ```
 
 Run the Go tests:
@@ -208,7 +269,7 @@ Run the Go tests:
 cd client && go test ./...
 ```
 
-Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) runs the same build in GitHub Actions and attaches `samxraytv-v1.0.0.tar.gz` plus its `.sha256` to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `scripts/install.sh`, `scripts/install.ps1` and `scripts/sign.sh`; the signing key is generated locally on the user's machine and never leaves it.
+Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) runs the same build in GitHub Actions and attaches `samxraytv-v1.0.0.tar.gz` plus its `.sha256` to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `build/tizen4`, `tizen4`, `scripts/install.sh`, `scripts/install.ps1` and `scripts/sign.sh`; signing keys and certificates are generated locally on the user's machine and never leave it.
 
 ## 🖥 Usage
 
@@ -243,6 +304,24 @@ curl -s -X POST http://<TV_IP>:18080/api/toggle -d '{"enabled":true}'
 
 If your workstation uses an HTTP proxy, add `--noproxy '*'` to `curl` for LAN addresses.
 
+### Tizen 4.x root service (`:18734`)
+
+On Tizen 4.x the background service is also a small root HTTP endpoint, bound to the LAN and protected only by being on your local network:
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /diag` | Service diagnostics: `uid`, `gid`, `root=true`, `node`, `cwd`, `uptime`, `label`, app pid/port |
+| `GET /read?path=<abs>` | Read a file from the TV |
+| `GET /write?path=<abs>&data=<text>` | Write a text file on the TV |
+| `GET /exec?cmd=<shell>` | Run a command as root through `/bin/sh -c` (15 s timeout, 1 MiB output cap) |
+
+Examples:
+
+```bash
+curl --noproxy '*' http://<TV_IP>:18734/diag
+curl --noproxy '*' -G --data-urlencode 'cmd=df -h /opt' http://<TV_IP>:18734/exec
+```
+
 ### Runtime files on the TV
 
 Everything lives under `/opt/usr/home/owner/share/samxraytv/`:
@@ -250,38 +329,49 @@ Everything lives under `/opt/usr/home/owner/share/samxraytv/`:
 | Path                 | Description                                                        |
 |----------------------|--------------------------------------------------------------------|
 | `samxraytv`          | Go ARM binary (xray-core embedded)                                 |
-| `goloader.dll`       | ARMv7 ELF trampoline loader                                        |
-| `samxraytv-boot.dll` | Boot hook: SDB injection via local port 26101                      |
-| `samxraytv-proxy.dll`| LAN proxy `:26102 → 127.0.0.1:26101`                               |
-| `watchdog.sh`        | Root supervisor, sourced through `sh -c` (Tizen UEP blocks unsigned script exec) |
-| `launch.sh`          | Root entry point (signed inside `aroot/pkg.tar.gz`)                |
+| `elfloader.js`       | Tizen 4.x pure-JS ELF loader (`0xb7001000`, libc hooks)            |
+| `samxray-service.js` | Tizen 4.x service copy run by `samxraytv.service`                  |
+| `goloader.dll`       | Tizen 6.0+ ARMv7 ELF trampoline loader                             |
+| `samxraytv-boot.dll` | Tizen 6.0+ boot hook: SDB injection via local port 26101           |
+| `samxraytv-proxy.dll`| Tizen 6.0+ LAN proxy `:26102 → 127.0.0.1:26101`                    |
+| `watchdog.sh`        | Tizen 6.0+ root supervisor, sourced through `sh -c` (UEP blocks unsigned script exec) |
+| `launch.sh`          | Tizen 6.0+ root entry point (signed inside `aroot/pkg.tar.gz`)     |
 | `ads_hosts`          | Ad-block hosts file, bind-mounted over `/etc/hosts` in init netns  |
 | `aroot/`             | `pkg.tar.gz`, signature, `public.pem`, payload DLL, `sdb_launch.sh`|
+| `geoip.dat.gz`, `geosite.dat.gz` | Tizen 4.x compressed geo data unpacked into `/tmp/samxray-geo` |
+| `geoip.dat`, `geosite.dat` | Tizen 6.0+ geo databases used by xray routing rules         |
 | `state.json`         | `enabled`, `selected`, `subURL`                                    |
 | `meta.json`          | Cached subscription metadata and parsed servers                    |
-| `geoip.dat`, `geosite.dat` | Geo databases used by xray routing rules                     |
+| `config.json`        | Generated xray config                                              |
 | `xray.log`           | xray error log (level `warning`; file `access: none`)              |
-| `app.log`, `daemon.out`, `watchdog.log`, `rootboot.log` | App, goloader stdout, watchdog and root boot logs |
+| `app.log`, `daemon.out`, `watchdog.log`, `rootboot.log` | App, loader stdout, watchdog and root boot logs |
+| `app.pid`            | Tizen 4.x app PID written by the service                           |
 
 ### systemd user units
 
-- `samxraytv-boot.service` — oneshot at `basic.target`; runs `samxraytv-boot.dll <TV_IP>`, which injects the archive-root launch command into the local SDB daemon.
-- `samxraytv-proxy.service` — always-restarting TCP proxy that republishes SDB `26101` on `:26102` for LAN access.
+- **Tizen 4.x** — `samxraytv.service` (`Type=simple`, `Restart=always`, `RestartSec=5`, `WantedBy=default.target`):
+  ```ini
+  [Service]
+  ExecStart=/usr/bin/node -e "eval(require('fs').readFileSync('/opt/usr/home/owner/share/samxraytv/samxray-service.js','utf8'))"
+  ```
+- **Tizen 6.0+** — `samxraytv-boot.service` (oneshot at `basic.target`; runs `samxraytv-boot.dll <TV_IP>`, which injects the archive-root launch command into the local SDB daemon) and `samxraytv-proxy.service` (always-restarting TCP proxy that republishes SDB `26101` on `:26102` for LAN access).
 
 Enable/disable manually from an SDB shell:
 
 ```bash
-systemctl --user status samxraytv-boot.service samxraytv-proxy.service
-systemctl --user restart samxraytv-proxy.service
+systemctl --user status samxraytv.service                     # Tizen 4.x
+systemctl --user status samxraytv-boot.service samxraytv-proxy.service   # Tizen 6.0+
+systemctl --user restart samxraytv.service
 ```
 
 ### Watchdog & resilience
 
 - Checks `http://127.0.0.1:18080/api/status` every 6 seconds, with a 4-second timeout.
-- Restarts `goloader.dll → samxraytv` if the process is gone or the panel stops responding (10-second backoff).
-- Kills stray goloader instances before starting a new one (matched by `/proc/<pid>/cmdline`).
+- Restarts the app if the process is gone or the panel stops responding (10-second backoff).
+- Kills stray loader processes before starting a new one (matched by `/proc/<pid>/cmdline`).
 - Truncates `xray.log` and `daemon.out` when they exceed 5 MiB.
 - Runs the Go app with `GOMEMLIMIT=450MiB` and `GODEBUG=asyncpreemptoff=1` to avoid memory spikes and async-preemption aborts on the TV's ARMv7 core.
+- On Tizen 4.x the WGT service runs its own supervisor loop and restarts `samxraytv` through `elfloader.js`; logs: `/tmp/rootprobe-service.log`, `/tmp/rootprobe-escalate.log`, `/tmp/rootprobe-ready.log`.
 
 ### Subscription format & protocols
 
@@ -303,33 +393,65 @@ Routing rules in the generated xray config:
 ## ❓ FAQ
 
 <details>
-<summary><b>Why does the subscription request use a "Happ" User-Agent?</b></summary>
+<summary><b>Why does the subscription request use <code>User-Agent: v2rayN/7.0</code>?</b></summary>
 
-Many VLESS subscription panels expect a Happ-compatible client (`User-Agent: Happ/4.8.17/Linux/...` and `X-Bundle-ID: su.happ.desktop.linux`) and return 403 or empty lists otherwise. SamXrayTV keeps that protocol-level handshake for compatibility; it is not tied to the Happ app in any other way.
+SamXrayTV sends a plain `v2rayN/7.0` User-Agent and no `X-HWID` / Happ headers. Panels that gate device slots on Happ headers return vendor JSON (which also burns one device slot per TV); with the plain UA the same subscription URL returns the normal Base64 `vless://` list that `client/sub.go` already parses. No device slot is consumed.
 </details>
 
 <details>
 <summary><b>Why is root access needed?</b></summary>
 
-The TV's network stack is controlled by `iptables`, and `/etc/hosts` lives in the init mount namespace. Both require uid 0. The boot hook uses the public `samsung-tv-root` archive-root technique: a `.NET` payload (public domain) asks `sdbd-tarlauncher` to execute a package signed by your locally generated key. The payload DLL is bundled in `payloads/` and `payloads/SamsungTvArchiveRoot.cs` is unmodified apart from a header comment.
+The TV's network stack is controlled by `iptables`, and `/etc/hosts` lives in the init mount namespace. Both require uid 0.
+
+- Tizen 6.0+: the boot hook uses the public `samsung-tv-root` archive-root technique: a `.NET` payload (public domain) asks `sdbd-tarlauncher` to execute a package signed by your locally generated key.
+- Tizen 4.x: the signed `rootprobe4` WGT service escalates in memory (libc `getuid` stub patch + `/dev/sdp_mem` scan) and loads the Go binary via `elfloader.js`; a `systemd --user` unit starts it at boot.
 </details>
 
 <details>
 <summary><b>Does everything come back after the TV reboots?</b></summary>
 
-Yes. `samxraytv-boot.service` runs as a Tizen user unit at boot, injects the launch command into the local SDB daemon, restores root through `archive-root`, mounts the ad-block hosts and starts the watchdog, which in turn starts `samxraytv` with the previously saved subscription and server selection. No PC is needed.
+Yes.
+- Tizen 6.0+: `samxraytv-boot.service` runs at boot, injects the launch command into the local SDB daemon, restores root through `archive-root`, mounts the ad-block hosts and starts the watchdog, which starts `samxraytv` with the saved subscription and server selection.
+- Tizen 4.x: `samxraytv.service` (`systemd --user`) starts the root service, which escalates, unpacks geo data and starts `samxraytv` through `elfloader.js`. Verified on `UE43NU7400`: `:18734` and `:18080` are up ~18 s after a cold reboot with no PC. No PC is needed.
 </details>
 
 <details>
-<summary><b>Why is the watchdog launched with `sh -c ". watchdog.sh"`?</b></summary>
+<summary><b>Why does Tizen 4.x use a systemd unit instead of the WGT <code>on-boot="true"</code> service?</b></summary>
+
+On the tested TV `T-MSLDEUC-1360.0` / Tizen 4.0, the WGT declares `on-boot="true" auto-restart="true"` but the service is not started by the TV's boot path (after 90 s `:18734` is still closed). Tizen's user `systemd` (`--user`, uid 5001, `XDG_RUNTIME_DIR=/run/user/5001`) starts the same service reliably, so the installer writes `samxraytv.service` into `~/.config/systemd/user/default.target.wants/`. The unit runs `node -e "eval(require('fs').readFileSync('.../samxray-service.js','utf8'))"` because UEP rejects `node <file>` (`[uep][nodejs] the file is NOT signed!!`).
+</details>
+
+<details>
+<summary><b>What is the Tizen 5.x status?</b></summary>
+
+There is no universal public root as of 2026. The 4.x WGT probe does not reach cred on Tizen 5.0: cred lives in the blocked `0x40000000–0x60000000` window, while `/dev/sdp_mem` only exposes `0x60000000–0x80000000`. The installer prints the known research routes:
+- `fabge/musel-tizen-research` — pointer-borrow of a uid-0 worker's cred (`task_struct + 0x26c`) + `capset`, volatile per boot, no ready-to-run tool;
+- 2019 Muse.M only (e.g. `GQ65Q70RGTXZG`, `T-MSMDEUC-1500.9`) — `Luminger/samsung-tv-usb-root` (exFAT USB exploit, AGPL-3.0).
+
+`--try-tizen5` / `-TryTizen5` installs the same `rootprobe4` WGT for diagnostics. If the scan succeeds on your firmware the installer continues; otherwise it stops with diagnostics.
+</details>
+
+<details>
+<summary><b>The Tizen 4.x root service or panel does not answer — what should I check?</b></summary>
+
+```bash
+curl --noproxy '*' http://<TV_IP>:18734/diag          # root service
+curl --noproxy '*' http://<TV_IP>:18080/api/status    # VPN panel
+```
+
+On the TV read `/tmp/rootprobe-service.log`, `/tmp/rootprobe-escalate.log`, `/tmp/rootprobe-ready.log` and `/opt/usr/home/owner/share/samxraytv/app.log`. Start the service manually with `tizen run -p rootprobe4.Service -s <TV_IP>:26101` or `systemctl --user restart samxraytv.service`. A signature conflict on reinstall (`install failed[118012]`) means a `rootprobe4` built with another certificate is already installed — the installer starts the existing service instead.
+</details>
+
+<details>
+<summary><b>Why is the watchdog launched with <code>sh -c ". watchdog.sh"</code>?</b></summary>
 
 Tizen's UEP refuses to execute unsigned shell script files (`[uep][bash] the file is NOT signed!!`). Sourcing the script through `sh -c` works around that, the same way the SDB shell injection does. The file also sets its own pid in `watchdog.pid` so only one supervisor runs.
 </details>
 
 <details>
-<summary><b>The panel does not answer at `http://&lt;TV_IP&gt;:18080` — what should I check?</b></summary>
+<summary><b>The panel does not answer at <code>http://&lt;TV_IP&gt;:18080</code> — what should I check?</b></summary>
 
-Check the logs on the TV first:
+Check the logs on the TV first (Tizen 6.0+):
 
 ```bash
 cat /opt/usr/home/owner/share/samxraytv/rootboot.log
@@ -347,15 +469,18 @@ If the xray process dies unexpectedly, the `SAMXRAYTV` NAT chain can still redir
 </details>
 
 <details>
-<summary><b>Where does the build signing key live?</b></summary>
+<summary><b>Where do the signing keys live?</b></summary>
 
-`build/keys/private.pem` is generated by `scripts/sign.sh` (Linux) or `scripts/install.ps1` (Windows) on first install (called automatically; after a local `scripts/build.sh` it is used when already present). It is ignored by `.gitignore` along with `*.pem`, `*.signature`, `*.tar.gz` and `build/`. A prebuilt release archive never ships a key or a signature: your machine generates its own `private.pem` and signs `pkg.tar.gz` before pushing. Back the key up if you plan to update the TV later; the TV verifies packages against the matching `aroot/public.pem`.
+- **Tizen 6.0+**: `build/keys/private.pem` is generated by `scripts/sign.sh` (Linux) or `scripts/install.ps1` (Windows) on first install. The TV verifies packages against the matching `aroot/public.pem`.
+- **Tizen 4.x**: `build/keys/tizen4-author.p12` + `tizen4.pwd` are created via the Tizen CLI and registered as the `samxraytv` security profile; the WGT is signed with that certificate.
+
+Everything under `build/keys/` is ignored by `.gitignore` along with `*.pem`, `*.signature`, `*.tar.gz` and `build/`. A prebuilt release archive never ships keys or signatures: your machine generates its own locally. Back the keys up if you plan to update the TV later.
 </details>
 
 <details>
 <summary><b>Can I run the panel on another port or directory?</b></summary>
 
-Yes. The Go binary accepts `-dir <workdir>`, `-listen <addr>` and `-no-iptables` (for debugging). The root scripts expect the standard path `/opt/usr/home/owner/share/samxraytv`; if you move the app, update `H=` in `root/launch.sh` and `root/watchdog.sh` and rebuild the signed package.
+Yes. The Go binary accepts `-dir <workdir>`, `-listen <addr>` and `-no-iptables` (for debugging). The root scripts expect the standard path `/opt/usr/home/owner/share/samxraytv`; if you move the app, update `H=` in `root/launch.sh`, `root/watchdog.sh` and `APP_DIR` in `tizen4/wgt/service/service.js`, then rebuild.
 </details>
 
 <details>
@@ -368,9 +493,9 @@ xray is configured with `"logLevel": "warning"`, `"access": "none"` and error ou
 
 1. Fork the repository and create a branch.
 2. Keep the Go client in `client/` self-contained; run `cd client && go test ./...` before opening a PR.
-3. Root scripts must be POSIX `sh` compatible and remain Tizen-safe (no executed unsigned script files).
+3. Root scripts must be POSIX `sh` compatible and remain Tizen-safe (no executed unsigned script files). Keep `tizen4/` self-contained: `service.js` embeds `SCAN_B64`/`STUB` whose bytes are checked against `tizen4/payload/*.bin` by `scripts/build.sh`.
 4. Never commit real TV IPs, subscription URLs, server addresses, signing keys or personal paths — use placeholders and environment variables.
-5. If you change `root/launch.sh`, rebuild with `scripts/build.sh` so `pkg.tar.gz` is re-signed.
+5. If you change `root/launch.sh`, rebuild with `scripts/build.sh` so `pkg.tar.gz` is re-signed. If you change `tizen4/`, run `scripts/build.sh --tizen4` and reinstall the WGT.
 
 ## 🙏 Acknowledgements
 

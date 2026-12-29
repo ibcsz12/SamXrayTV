@@ -73,18 +73,33 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 
 	outbounds := make([]map[string]any, 0, len(meta.Servers)+2)
 	selectors := make([]string, 0, len(meta.Servers))
+	selectedTag := ""
 	for i := range meta.Servers {
 		s := &meta.Servers[i]
 		tag := s.Tag
 		if tag == "" {
 			tag = fmt.Sprintf("srv-%d", i)
 		}
-		selectors = append(selectors, tag)
 		ob, err := buildOutbound(s, tag)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", s.Name, err)
+			// A subscription mixes transports; one unsupported node must not take
+			// the whole outbound list down. Keep its index addressable for errors.
+			if i == selected {
+				return nil, fmt.Errorf("%s: %w", s.Name, err)
+			}
+			continue
 		}
+		selectors = append(selectors, tag)
 		outbounds = append(outbounds, ob)
+		if i == selected {
+			selectedTag = tag
+		}
+	}
+	if len(selectors) == 0 {
+		return nil, errors.New("в подписке нет поддерживаемых серверов")
+	}
+	if selected >= 0 && selectedTag == "" {
+		return nil, fmt.Errorf("сервер #%d не поддерживается", selected)
 	}
 	outbounds = append(outbounds,
 		map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{}},
@@ -92,6 +107,7 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 	)
 
 	rules := []map[string]any{
+		{"type": "field", "inboundTag": []string{"dns-in"}, "outboundTag": "direct"},
 		{"type": "field", "domain": []string{"geosite:category-ads-all"}, "outboundTag": "block"},
 		{"type": "field", "ip": []string{"geoip:private"}, "outboundTag": "direct"},
 		{"type": "field", "domain": []string{"geosite:category-ru"}, "outboundTag": "direct"},
@@ -117,7 +133,7 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		rules = append(rules, map[string]any{
 			"type":        "field",
 			"network":     "tcp,udp",
-			"outboundTag": selectors[selected],
+			"outboundTag": selectedTag,
 		})
 	} else {
 		rules = append(rules, map[string]any{
