@@ -6,6 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${OUT_DIR:-$ROOT/build}"
+case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
 GO_BIN="${GO:-go}"
 DOTNET_BIN="${DOTNET:-dotnet}"
 

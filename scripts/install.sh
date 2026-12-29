@@ -5,6 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${OUT_DIR:-$ROOT/build}"
+case "$BUILD_DIR" in /*) ;; *) BUILD_DIR="$ROOT/$BUILD_DIR" ;; esac
 APP_DIR="/opt/usr/home/owner/share/samxraytv"
 UNIT_DIR="/opt/usr/home/owner/.config/systemd/user"
 STAGE_SCRIPT="/home/owner/share/tmp/sdk_tools/.samxraytv-install.sh"
