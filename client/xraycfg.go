@@ -106,12 +106,13 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		map[string]any{"tag": "block", "protocol": "blackhole", "settings": map[string]any{}},
 	)
 
+	// Only dns-in and private ranges use the direct outbound. Any other internet
+	// destination routed direct would hit the OUTPUT REDIRECT into redirect-in
+	// and loop back into xray until RLIMIT_NOFILE is exhausted.
 	rules := []map[string]any{
 		{"type": "field", "inboundTag": []string{"dns-in"}, "outboundTag": "direct"},
 		{"type": "field", "domain": []string{"geosite:category-ads-all"}, "outboundTag": "block"},
 		{"type": "field", "ip": []string{"geoip:private"}, "outboundTag": "direct"},
-		{"type": "field", "domain": []string{"geosite:category-ru"}, "outboundTag": "direct"},
-		{"type": "field", "ip": []string{"geoip:ru"}, "outboundTag": "direct"},
 	}
 
 	routing := map[string]any{

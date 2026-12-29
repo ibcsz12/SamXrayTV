@@ -18,6 +18,7 @@ var rootOk = false;
 var appChild = null;
 var lastSpawn = 0;
 var wdBusy = false;
+var wdFails = 0;
 
 function logLine(msg) {
   try { fs.appendFileSync(LOG, new Date().toISOString() + ' ' + msg + '\n'); } catch (e) {}
@@ -180,9 +181,13 @@ function ensureGeo() {
     var gz = raw + '.gz';
     var target = GEO_DIR + '/' + n;
     try {
-      if (fs.existsSync(gz)) {
+      var have = false;
+      try { have = fs.statSync(target).size > 100000; } catch (e) {}
+      if (!have && fs.existsSync(gz)) {
         var buf = zlib.gunzipSync(fs.readFileSync(gz));
-        fs.writeFileSync(target, buf);
+        var tmp = target + '.tmp';
+        fs.writeFileSync(tmp, buf);
+        fs.renameSync(tmp, target);
         logLine('geo unpacked ' + n + ' bytes=' + buf.length);
       }
       if (fs.existsSync(target)) {
@@ -262,7 +267,7 @@ function appHealthy(cb) {
   }
   // Node 4.4.3 never emits the socket 'timeout' event for http.get, so the
   // watchdog hung forever on a stale listener; the hard timer breaks it.
-  timer = setTimeout(function () { fin(false); }, 4000);
+  timer = setTimeout(function () { fin(false); }, 10000);
   try {
     req = http.get({ host: '127.0.0.1', port: APP_PORT, path: '/api/status' }, function (res) {
       res.resume();
@@ -317,11 +322,17 @@ function watchdogTick() {
   wdBusy = true;
   appHealthy(function (ok) {
     wdBusy = false;
-    if (ok) return;
+    if (ok) { wdFails = 0; return; }
+    wdFails++;
     if (Date.now() - lastSpawn < 20000) return;
     var pid = (appChild && appChild.pid) ? appChild.pid : 0;
     if (!pid) { var pf = readPid(); if (pf && isAppPid(pf)) pid = pf; }
-    if (pid && isAppPid(pid)) killPid(pid);
+    var alive = pid && isAppPid(pid);
+    // Startup holds a.mu while applying iptables, so one 10s health timeout
+    // is not proof of death; only a dead pid or two failed checks trigger respawn.
+    if (alive && wdFails < 2) return;
+    if (alive) killPid(pid);
+    wdFails = 0;
     spawnApp();
   });
 }

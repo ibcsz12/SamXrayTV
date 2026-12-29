@@ -6,9 +6,26 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 )
 
+// raiseNoFile lifts RLIMIT_NOFILE: Tizen's systemd 231 ignores LimitNOFILE
+// in user units, leaving the default 4096 soft limit.
+func raiseNoFile() {
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err != nil {
+		return
+	}
+	rl.Cur = 65536
+	rl.Max = 65536
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &rl); err != nil {
+		rl.Cur = rl.Max
+		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &rl)
+	}
+}
+
 func main() {
+	raiseNoFile()
 	args := os.Args[1:]
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		if args[0] == "version" {
