@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           STAGE="pkg/samxraytv-${GITHUB_REF_NAME}"
           mkdir -p "$STAGE/scripts"
-          cp scripts/install.sh scripts/sign.sh "$STAGE/scripts/"
+          cp scripts/install.sh scripts/install.ps1 scripts/sign.sh "$STAGE/scripts/"
           cp README.md README.ru_RU.md LICENSE "$STAGE/"
           # Never ship a signing key or a signature from another key:
           # the user's install.sh generates private.pem and signs locally.

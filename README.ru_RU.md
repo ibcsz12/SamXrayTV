@@ -77,6 +77,9 @@ Root-бутстрап зависит от того, разрешает ли пр
 **Установка готового релиза (Linux)**
 - `openssl`, `curl`, `tar` и Samsung `sdb` (отдельно или из Tizen Studio). Go и .NET не нужны.
 
+**Установка из Windows**
+- PowerShell 5.1+ (встроен в Windows 10/11) или PowerShell 7+; нативные `curl.exe` и `tar.exe` (Windows 10 сборки 17063+ / Windows 11); `sdb.exe` из Tizen Studio. OpenSSL, Go и .NET SDK не нужны.
+
 **Машина для сборки (Linux)**
 - Go **1.27+** (модуль использует `go 1.27` и псевдоверсию `xray-core` через Go module proxy).
 - .NET SDK **8.0** с targeting pack `netcoreapp3.1` (NuGet `microsoft.netcore.app.ref` подтянется автоматически; сборка с `CheckEolTargetFramework=false` уже выставлена в `.csproj`).
@@ -87,7 +90,9 @@ Root-бутстрап зависит от того, разрешает ли пр
 
 ### Вариант A — готовый релиз (Go / .NET не нужны)
 
-Скачайте `samxraytv-v*.tar.gz` из [Releases](https://github.com/ibcsz12/SamXrayTV/releases), распакуйте и запустите установщик:
+Скачайте `samxraytv-v*.tar.gz` из [Releases](https://github.com/ibcsz12/SamXrayTV/releases), распакуйте и запустите установщик.
+
+**Linux / macOS:**
 
 ```bash
 tar -xzf samxraytv-v*.tar.gz
@@ -95,11 +100,24 @@ cd samxraytv-v*
 ./scripts/install.sh <TV_IP> --skip-build
 ```
 
-В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, root-скрипты и установщик. При первом запуске `scripts/sign.sh` (его вызывает установщик) генерирует ваш личный `build/keys/private.pem`, подписывает `pkg.tar.gz` и заливает всё по SDB. На машине нужны только `openssl`, `curl`, `tar` и Samsung `sdb`.
+**Windows (PowerShell):**
+
+```powershell
+tar -xzf samxraytv-v*.tar.gz
+cd samxraytv-v*
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
+```
+
+В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, root-скрипты и оба установщика (`install.sh`, `install.ps1`). При первом запуске установщик генерирует ваш личный `build/keys/private.pem`, подписывает `pkg.tar.gz` и заливает всё по SDB. На Linux нужны только `openssl`, `curl`, `tar` и `sdb`; на Windows — только PowerShell со встроенной криптографией .NET, нативные `curl.exe`/`tar.exe` и `sdb.exe`, без OpenSSL, Go и .NET SDK.
+
+Особенности `install.ps1`:
+- Генерация ключа RSA-2048 и подпись SHA-256 PKCS#1 — через встроенный `[System.Security.Cryptography.RSA]` (`.NET`): `private.pem` в PKCS#1, `public.pem` в SubjectPublicKeyInfo PEM — побайтово совместимо с `scripts/sign.sh` / OpenSSL.
+- Поиск `sdb.exe`: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → стандартный путь Tizen Studio `C:\tizen-studio\tools\sdb.exe`.
+- Всегда вызывает нативный `curl.exe` (а не алиас PowerShell `curl`) и пишет сгенерированные `.sh`/`.service` с переводами строк LF и UTF-8 без BOM.
 
 ### Вариант B — сборка из исходников
 
-Клонируйте репозиторий и запустите установщик с машины в той же сети, что и ТВ:
+Для сборки из исходников нужен Linux (или WSL); пользователям Windows — Вариант A. Клонируйте репозиторий и запустите установщик с машины в той же сети, что и ТВ:
 
 ```bash
 git clone https://github.com/ibcsz12/SamXrayTV.git
@@ -190,7 +208,7 @@ build/
 cd client && go test ./...
 ```
 
-Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `scripts/install.sh` и `scripts/sign.sh`; ключ подписи генерируется локально на машине пользователя и никуда не уходит.
+Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключ подписи генерируется локально на машине пользователя и никуда не уходит.
 
 ## 🖥 Использование
 
@@ -331,7 +349,7 @@ cat /opt/usr/home/owner/share/samxraytv/app.log
 <details>
 <summary><b>Где ключ подписи сборки?</b></summary>
 
-`build/keys/private.pem` генерируется `scripts/sign.sh` при первой установке (установщик вызывает его сам; после локального `scripts/build.sh` используется, если ключ уже есть). Он игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключ и подпись: ваша машина генерирует свой `private.pem` и подписывает `pkg.tar.gz` перед пушем. Сохраните ключ, если планируете обновлять ТВ позже: ТВ проверяет пакеты по парному `aroot/public.pem`.
+`build/keys/private.pem` генерируется `scripts/sign.sh` (Linux) или `scripts/install.ps1` (Windows) при первой установке (вызывается автоматически; после локального `scripts/build.sh` используется, если ключ уже есть). Он игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключ и подпись: ваша машина генерирует свой `private.pem` и подписывает `pkg.tar.gz` перед пушем. Сохраните ключ, если планируете обновлять ТВ позже: ТВ проверяет пакеты по парному `aroot/public.pem`.
 </details>
 
 <details>
