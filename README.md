@@ -333,6 +333,6 @@ xray is configured with `"logLevel": "warning"`, `"access": "none"` and error ou
 
 ## 👨‍💻 Author & Credits
 
-**Author:** Ivan (@nixwaretop)
+**Author:** ibcsz
 
 **Telegram:** [@nixwaretop](https://t.me/nixwaretop)

@@ -333,6 +333,6 @@ xray настроен на `"logLevel": "warning"`, `"access": "none"`, ошиб
 
 ## 👨‍💻 Author & Credits
 
-**Author:** Ivan (@nixwaretop)
+**Author:** ibcsz
 
 **Telegram:** [@nixwaretop](https://t.me/nixwaretop)
