@@ -1,4 +1,4 @@
-module samxraytv
+module github.com/ibcsz12/SamXrayTV/client
 
 go 1.27
 

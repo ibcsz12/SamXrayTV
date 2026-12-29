@@ -8,15 +8,9 @@
 
 <div align="center">
 
-[![Release](https://img.shields.io/github/v/release/ibcsz12/SamXrayTV?style=flat-square&label=Release&color=3b82f6)](https://github.com/ibcsz12/SamXrayTV/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/ibcsz12/SamXrayTV/build.yml?style=flat-square&label=Build)](https://github.com/ibcsz12/SamXrayTV/actions/workflows/build.yml)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/ibcsz12/SamXrayTV?style=flat-square&label=Go)](https://go.dev)
-[![Downloads](https://img.shields.io/github/downloads/ibcsz12/SamXrayTV/total?style=flat-square&label=Downloads&color=success)](https://github.com/ibcsz12/SamXrayTV/releases)
 [![License](https://img.shields.io/github/license/ibcsz12/SamXrayTV?style=flat-square&label=License&color=green)](LICENSE)
-[![Go Reference](https://img.shields.io/badge/Go%20Reference-docs-00ADD8?style=flat-square&logo=go&logoColor=white)](https://github.com/ibcsz12/SamXrayTV/tree/main/client)
-[![Go Report Card](https://goreportcard.com/badge/github.com/ibcsz12/SamXrayTV?style=flat-square)](https://goreportcard.com/repository/github.com/ibcsz12/SamXrayTV)
-
-**English** | [Русский](/README.ru_RU.md)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ibcsz12/SamXrayTV/client.svg)](https://pkg.go.dev/github.com/ibcsz12/SamXrayTV/client)
 
 </div>
 
@@ -62,37 +56,6 @@ TV boot
 4. **VPN** — `samxraytv` loads `state.json` / `meta.json`, builds an xray config from the selected subscription server, starts an embedded xray instance and installs `iptables` redirect rules. When the VPN is disabled, the chains are removed cleanly.
 5. **SDB proxy** — `samxraytv-proxy.dll` (user unit) keeps the TV's local SDB port reachable from the LAN on `:26102` so the owner can reconnect with `sdb` at any time.
 
-## 🗂 Project Structure
-
-```
-SamXrayTV/
-├── client/                    # Go client (module samxraytv)
-│   ├── main.go                # flags, HTTP server entry point
-│   ├── vpn.go                 # app state, xray lifecycle, auto-start
-│   ├── sub.go                 # VLESS subscription fetch & parse
-│   ├── xraycfg.go             # xray JSON config builder
-│   ├── iptables.go            # SAMXRAYTV / SAMXRAYTV_F chains management
-│   ├── web.go                 # web panel UI + JSON API
-│   ├── logbuf.go              # ring buffer log for panel/API
-│   └── sub_test.go            # subscription/parser/config unit tests
-├── boot/                      # C# (netcoreapp3.1) boot hook — SDB injection
-├── proxy/                     # C# LAN proxy 26102 → 26101
-├── loader/                    # C# ARM ELF trampoline (goloader)
-├── payloads/                  # C# SamsungTvArchiveRoot.dll (public domain)
-├── root/
-│   ├── launch.sh              # root boot script inside signed pkg.tar.gz
-│   ├── sdb_launch.sh          # stages the archive-root payload
-│   ├── watchdog.sh            # health-check supervisor
-│   └── ads_hosts              # ad-block hosts list
-├── scripts/
-│   ├── build.sh               # builds Go + C# + signs pkg.tar.gz
-│   └── install.sh             # one-shot installer over SDB
-├── media/                     # logo assets (dark / light)
-├── .github/workflows/         # CI build + tagged release
-├── LICENSE
-├── README.md
-└── README.ru_RU.md
-```
 
 ## 📋 Requirements
 
