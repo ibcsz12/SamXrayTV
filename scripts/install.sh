@@ -60,6 +60,16 @@ connect_sdb() {
 connect_sdb || { echo "sdb: TV $TV_IP not reachable on 26101/26102" >&2; "$SDB_BIN" devices >&2 || true; exit 1; }
 echo "==> sdb $SERIAL"
 
+CAP="$("$SDB_BIN" -s "$SERIAL" capability 2>/dev/null || true)"
+PLATFORM="$(printf '%s\n' "$CAP" | sed -n 's/^platform_version://p' | head -1)"
+PLATFORM_MAJOR="${PLATFORM%%.*}"
+if [ -n "$PLATFORM" ] && [ "$PLATFORM_MAJOR" -ge 0 ] 2>/dev/null && [ "$PLATFORM_MAJOR" -lt 6 ]; then
+  echo "error: TV reports Tizen $PLATFORM (supported: Tizen 6.0+, tested on UE43AU7170)." >&2
+  echo "       Older Tizen closes sdb shell and blocks push to /opt/usr/home/owner/share, so this installer cannot run." >&2
+  exit 1
+fi
+echo "==> Tizen $PLATFORM"
+
 tv_push() {
   "$SDB_BIN" -s "$SERIAL" push "$1" "$2" >/dev/null
 }
