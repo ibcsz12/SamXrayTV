@@ -13,9 +13,20 @@ import (
 )
 
 type State struct {
-	Enabled  bool   `json:"enabled"`
-	Selected int    `json:"selected"`
-	SubURL   string `json:"subURL"`
+	Enabled  bool       `json:"enabled"`
+	Selected int        `json:"selected"`
+	SubURL   string     `json:"subURL"`
+	Subs     []SavedSub `json:"subs,omitempty"`
+}
+
+// SavedSub is a subscription URL remembered by the panel so it can be
+// reopened or deleted without retyping the link. Only the active subscription
+// keeps full metadata and servers in meta.json.
+type SavedSub struct {
+	URL       string `json:"url"`
+	Title     string `json:"title,omitempty"`
+	UpdatedAt int64  `json:"updatedAt,omitempty"`
+	Servers   int    `json:"servers,omitempty"`
 }
 
 type App struct {
@@ -66,6 +77,36 @@ func (a *App) saveStateLocked() {
 	}
 }
 
+func (a *App) findSubLocked(url string) int {
+	for i := range a.state.Subs {
+		if a.state.Subs[i].URL == url {
+			return i
+		}
+	}
+	return -1
+}
+
+func (a *App) rememberSubLocked(url, title string, updatedAt int64, servers int) {
+	if url == "" {
+		return
+	}
+	i := a.findSubLocked(url)
+	if i < 0 {
+		a.state.Subs = append(a.state.Subs, SavedSub{URL: url})
+		i = len(a.state.Subs) - 1
+	}
+	s := &a.state.Subs[i]
+	if title != "" || s.Title == "" {
+		s.Title = title
+	}
+	if updatedAt > 0 {
+		s.UpdatedAt = updatedAt
+	}
+	if servers > 0 {
+		s.Servers = servers
+	}
+}
+
 func (a *App) loadMeta() {
 	raw, err := os.ReadFile(filepath.Join(a.dir, "meta.json"))
 	if err == nil {
@@ -73,6 +114,17 @@ func (a *App) loadMeta() {
 	}
 	if a.state.SubURL == "" && a.meta.URL != "" {
 		a.state.SubURL = a.meta.URL
+	}
+	// Migrate a legacy single-URL install into the saved subscriptions list.
+	if a.state.SubURL != "" && a.findSubLocked(a.state.SubURL) < 0 {
+		sub := SavedSub{URL: a.state.SubURL}
+		if a.meta.URL == a.state.SubURL {
+			sub.Title = a.meta.Title
+			sub.UpdatedAt = a.meta.UpdatedAt
+			sub.Servers = len(a.meta.Servers)
+		}
+		a.state.Subs = append(a.state.Subs, sub)
+		a.saveStateLocked()
 	}
 }
 

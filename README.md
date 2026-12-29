@@ -38,14 +38,14 @@ The Tizen 6.0 route depends on the firmware still allowing `archive-root` throug
 ## ✨ Features
 
 - **Native VLESS client** — powered by `xray-core` (`v26.12.22`), no external app or runtime dependencies beyond the runtimes already present on Tizen.
-- **Subscription support** — fetches VLESS subscription URLs (plain text or Base64 list, gzip supported), parses server metadata, traffic counters, expiry, announcements and support links.
+- **Subscription support** — fetches VLESS subscription URLs (plain text or Base64 list, gzip supported), parses server metadata, traffic counters, expiry, announcements and support links. Every loaded subscription is remembered in `state.json` (`subs`) and shown in the panel with **Подключить/Обновить** and **Удалить** buttons; deleting the active subscription stops the VPN and clears its cached `meta.json`/`config.json`.
 - **Multiple transports & security** — TCP (raw), WebSocket, gRPC, HTTP/2 and TLS/Reality, including `xtls-rprx-vision` flow and `leastPing` auto-selection balancer. Unsupported nodes in a mixed subscription are skipped instead of breaking the whole list.
 - **Automatic best-server mode** — leave the server selection at `Auto` and xray's observatory balancer picks the lowest-latency node every 30 s.
 - **Automatic root route by Tizen version** — the installer gates on `platform_version` before building, signing or pushing anything:
   - `4.x` → WGT `rootprobe4` + JS ELF loader;
   - `5.x` → research guide (no false promises);
   - `6.0+` → SDB injection + dotnet `goloader`.
-- **Transparent traffic interception** — `iptables` NAT chains `SAMXRAYTV` / `SAMXRAYTV_F` redirect TV traffic to local xray inbound ports; private networks and Russian domains/geo-IPs go direct.
+- **Transparent traffic interception** — `iptables` NAT chains `SAMXRAYTV` / `SAMXRAYTV_F` redirect TV traffic to local xray inbound ports; private networks, subscription server IPs and `1.1.1.1` are excluded, while ad hosts are blocked. RU-direct routing rules are not used: a direct rule on redirected traffic loops `direct → iptables REDIRECT → redirect-in` and exhausts file descriptors.
 - **Ad blocking** — a curated `ads_hosts` file is bind-mounted over `/etc/hosts` in the init mount namespace.
 - **Web control panel** — responsive Russian/English-friendly UI on `:18080` with server list, one-tap VPN toggle, IP check, latency test and live log.
 - **Survives reboots** — Tizen user systemd units start the root service on both routes (WGT service on Tizen 4.x, boot hook on Tizen 6.0+).
@@ -217,7 +217,7 @@ Then open the panel in a browser:
 http://<TV_IP>:18080
 ```
 
-Paste your VLESS subscription URL, press **Загрузить подписку** (Load subscription), pick a server (or leave **Авто**), and flip the VPN toggle. The IP check button shows the current exit address.
+Paste your VLESS subscription URL, press **Загрузить подписку** (Load subscription), pick a server (or leave **Авто**), and flip the VPN toggle. The IP check button shows the current exit address. Saved subscriptions stay in the **Сохранённые подписки** card: **Подключить/Обновить** switches or refreshes one, **Удалить** removes it (with confirmation).
 
 > Keep `build/keys/` safe: `private.pem` signs the Tizen 6.0+ root `pkg.tar.gz`, and `tizen4-author.p12` signs the Tizen 4.x WGT. Both live only in your local `build/` directory and are never committed.
 
@@ -284,8 +284,9 @@ The panel talks to a small JSON API on the same port. All responses are JSON; PO
 | Method | Endpoint       | Body                              | Description                                         |
 |--------|----------------|-----------------------------------|-----------------------------------------------------|
 | GET    | `/`            | —                                 | Web panel HTML                                      |
-| GET    | `/api/status`  | —                                 | `enabled`, `running`, `selected`, subscription meta, server list, `lastError` |
-| POST   | `/api/sub`     | `{"url":"https://..."}`           | Fetch/refresh subscription (plain, Base64, gzip)    |
+| GET    | `/api/status`  | —                                 | `enabled`, `running`, `selected`, subscription meta, server list, saved `subs`, `lastError` |
+| POST   | `/api/sub`     | `{"url":"https://..."}`           | Fetch/refresh subscription (plain, Base64, gzip) and remember it in `subs` |
+| POST   | `/api/sub/delete` | `{"url":"https://..."}`        | Remove a saved subscription; active one stops the VPN and clears cached config |
 | POST   | `/api/select`  | `{"selected":3}`                  | Select server by index; `-1` = auto (leastPing)     |
 | POST   | `/api/toggle`  | `{"enabled":true}`                | Enable/disable VPN and iptables routing             |
 | GET    | `/api/ip`      | —                                 | Current public IP through the active route          |
@@ -296,6 +297,9 @@ Examples:
 ```bash
 curl -s http://<TV_IP>:18080/api/status | jq
 curl -s -X POST http://<TV_IP>:18080/api/sub \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/subscription"}'
+curl -s -X POST http://<TV_IP>:18080/api/sub/delete \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://example.com/subscription"}'
 curl -s -X POST http://<TV_IP>:18080/api/select -d '{"selected":0}'
@@ -340,7 +344,7 @@ Everything lives under `/opt/usr/home/owner/share/samxraytv/`:
 | `aroot/`             | `pkg.tar.gz`, signature, `public.pem`, payload DLL, `sdb_launch.sh`|
 | `geoip.dat.gz`, `geosite.dat.gz` | Tizen 4.x compressed geo data unpacked into `/tmp/samxray-geo` |
 | `geoip.dat`, `geosite.dat` | Tizen 6.0+ geo databases used by xray routing rules         |
-| `state.json`         | `enabled`, `selected`, `subURL`                                    |
+| `state.json`         | `enabled`, `selected`, `subURL`, saved `subs[]` (url/title/updatedAt/servers) |
 | `meta.json`          | Cached subscription metadata and parsed servers                    |
 | `config.json`        | Generated xray config                                              |
 | `xray.log`           | xray error log (level `warning`; file `access: none`)              |
@@ -386,9 +390,10 @@ Each `vless://` URI is parsed into a server entry. Supported parameters: `securi
 Routing rules in the generated xray config:
 
 - `geosite:category-ads-all` → `block`;
-- `geoip:private` → `direct`;
-- `geosite:category-ru`, `geoip:ru` → `direct`;
+- `dns-in` → `direct` (DNS lookups), `geoip:private` → `direct`;
 - all remaining TCP/UDP → selected proxy outbound, or the auto `leastPing` balancer over all servers.
+
+> RU-direct rules (`geosite:category-ru`, `geoip:ru` → `direct`) are intentionally absent. With transparent redirect inbounds, a `direct` outbound for an intercepted destination loops back into `redirect-in` through the `SAMXRAYTV` NAT chain and exhausts file descriptors; keep the routing block to ads, private nets and DNS.
 
 ## ❓ FAQ
 

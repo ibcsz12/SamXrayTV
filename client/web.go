@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ type statusResp struct {
 	Announce  string       `json:"announce,omitempty"`
 	WebPage   string       `json:"webpage,omitempty"`
 	Servers   []serverView `json:"servers"`
+	Subs      []SavedSub   `json:"subs"`
 	LastError string       `json:"lastError,omitempty"`
 	Iptables  bool         `json:"iptables"`
 }
@@ -51,6 +54,7 @@ func (a *App) statusLocked() statusResp {
 		WebPage:   a.meta.WebPage,
 		LastError: a.lastErr,
 		Iptables:  !a.noIptables,
+		Subs:      append([]SavedSub{}, a.state.Subs...),
 	}
 	for i, s := range a.meta.Servers {
 		st.Servers = append(st.Servers, serverView{
@@ -79,6 +83,7 @@ func (a *App) routes() *http.ServeMux {
 	})
 	mux.HandleFunc("/api/status", a.handleStatus)
 	mux.HandleFunc("/api/sub", a.handleSub)
+	mux.HandleFunc("/api/sub/delete", a.handleSubDelete)
 	mux.HandleFunc("/api/select", a.handleSelect)
 	mux.HandleFunc("/api/toggle", a.handleToggle)
 	mux.HandleFunc("/api/ip", a.handleIP)
@@ -126,6 +131,7 @@ func (a *App) handleSub(w http.ResponseWriter, r *http.Request) {
 	meta.URL = subURL
 	a.meta = *meta
 	a.state.SubURL = subURL
+	a.rememberSubLocked(subURL, meta.Title, meta.UpdatedAt, len(meta.Servers))
 	if a.state.Selected >= len(meta.Servers) {
 		a.state.Selected = -1
 	}
@@ -142,6 +148,52 @@ func (a *App) handleSub(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.saveStateLocked()
 	}
+	st := a.statusLocked()
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (a *App) handleSubDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "плохой JSON"})
+		return
+	}
+	target := strings.TrimSpace(req.URL)
+	if target == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "не указана ссылка подписки"})
+		return
+	}
+	a.mu.Lock()
+	idx := a.findSubLocked(target)
+	if idx < 0 {
+		a.mu.Unlock()
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "подписка не найдена"})
+		return
+	}
+	a.state.Subs = append(a.state.Subs[:idx], a.state.Subs[idx+1:]...)
+	if a.state.SubURL == target {
+		if a.inst != nil || a.state.Enabled {
+			a.stopVPNLocked()
+		}
+		a.state.SubURL = ""
+		a.state.Selected = -1
+		a.state.Enabled = false
+		a.meta = SubMeta{}
+		a.lastErr = ""
+		_ = os.Remove(filepath.Join(a.dir, "config.json"))
+		a.saveMetaLocked()
+		a.log.Logf("подписка удалена (активная): %s", target)
+	} else {
+		a.log.Logf("подписка удалена: %s", target)
+	}
+	a.saveStateLocked()
 	st := a.statusLocked()
 	a.mu.Unlock()
 	writeJSON(w, http.StatusOK, st)
@@ -313,7 +365,18 @@ button:disabled { opacity: .5; cursor: default; }
 .err { color: #f85149; font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
 .ip { font-size: 15px; color: #58a6ff; font-weight: 600; margin-top: 8px; }
 pre { background: #010409; border: 1px solid #21262d; border-radius: 7px; padding: 10px; font-size: 12px; line-height: 1.4; max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; }
-@media (max-width: 520px) { .wrap { padding: 16px 10px 40px; } button { width: 100%; } }
+.subrow { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 0; border-top: 1px solid #21262d; }
+.subrow:first-child { border-top: none; padding-top: 0; }
+.subrow:last-child { padding-bottom: 0; }
+.subinfo { min-width: 0; flex: 1 1 auto; }
+.subtitle { font-weight: 600; overflow-wrap: anywhere; }
+.suburl { font-size: 12px; color: #8b949e; overflow-wrap: anywhere; margin-top: 2px; }
+.submeta { font-size: 12px; color: #6e7681; margin-top: 2px; }
+.subactions { display: flex; gap: 8px; flex: 0 0 auto; }
+.subactions button { padding: 7px 10px; font-size: 13px; }
+.badge { display: inline-block; font-size: 11px; font-weight: 600; color: #3fb950; border: 1px solid #238636; border-radius: 999px; padding: 1px 7px; vertical-align: middle; margin-left: 6px; }
+.empty { color: #6e7681; font-size: 13px; }
+@media (max-width: 520px) { .wrap { padding: 16px 10px 40px; } button { width: 100%; } .subrow { flex-direction: column; align-items: stretch; } .subactions button { flex: 1 1 auto; } }
 </style>
 </head>
 <body>
@@ -327,6 +390,11 @@ pre { background: #010409; border: 1px solid #21262d; border-radius: 7px; paddin
       <input id="subUrl" type="url" placeholder="https://..." autocomplete="off">
       <button class="primary" id="btnSub" onclick="loadSub()">Загрузить подписку</button>
     </div>
+  </div>
+
+  <div class="card">
+    <label>Сохранённые подписки</label>
+    <div id="subList"><div class="empty">—</div></div>
   </div>
 
   <div class="card">
@@ -369,7 +437,32 @@ function render(st){
   const btn = document.getElementById('btnToggle');
   btn.textContent = (st.running || st.enabled) ? 'Выключить VPN' : 'Включить VPN';
   btn.className = (st.running || st.enabled) ? 'danger' : 'primary';
-  document.getElementById('subUrl').value = st.subURL || '';
+  const subInput = document.getElementById('subUrl');
+  if (document.activeElement !== subInput) subInput.value = st.subURL || '';
+  const subs = st.subs || [];
+  const list = document.getElementById('subList');
+  if (!subs.length) {
+    list.innerHTML = '<div class="empty">сохранённых подписок пока нет</div>';
+  } else {
+    list.innerHTML = subs.map((s, i) => {
+      const active = s.url === st.subURL;
+      const title = s.title || s.url;
+      const parts = [];
+      if (s.servers) parts.push('серверов: ' + s.servers);
+      if (s.updatedAt) parts.push('обновлено ' + new Date(s.updatedAt * 1000).toLocaleString('ru-RU'));
+      return '<div class="subrow">' +
+        '<div class="subinfo">' +
+          '<div class="subtitle">' + esc(title) + (active ? ' <span class="badge">активна</span>' : '') + '</div>' +
+          '<div class="suburl">' + esc(s.url) + '</div>' +
+          (parts.length ? '<div class="submeta">' + esc(parts.join(' · ')) + '</div>' : '') +
+        '</div>' +
+        '<div class="subactions">' +
+          '<button' + (active ? '' : ' class="primary"') + ' data-act="use" data-idx="' + i + '">' + (active ? 'Обновить' : 'Подключить') + '</button>' +
+          '<button class="danger" data-act="delete" data-idx="' + i + '">Удалить</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
   let info = [];
   if (st.title) info.push(st.title);
   info.push('серверов: ' + (st.servers ? st.servers.length : 0));
@@ -390,12 +483,28 @@ async function api(path, body, method){
   return await r.json();
 }
 async function refresh(){ try { render(await api('/api/status')); } catch(e){ document.getElementById('stateText').textContent = 'нет связи с панелью'; } }
-async function loadSub(){
-  const url = document.getElementById('subUrl').value.trim();
-  if (!url) return;
+async function loadSub(url){
+  const input = document.getElementById('subUrl');
+  if (typeof url === 'string') input.value = url;
+  const u = (typeof url === 'string' ? url : input.value).trim();
+  if (!u) return;
   const b = document.getElementById('btnSub'); b.disabled = true; b.textContent = 'Загрузка…';
-  try { render(await api('/api/sub', {url})); await loadLog(); } finally { b.disabled = false; b.textContent = 'Загрузить подписку'; }
+  try { render(await api('/api/sub', {url: u})); await loadLog(); } finally { b.disabled = false; b.textContent = 'Загрузить подписку'; }
 }
+async function deleteSub(url){
+  if (!confirm('Удалить подписку?\n' + url)) return;
+  const r = await api('/api/sub/delete', {url});
+  if (r.error) { alert('Ошибка: ' + r.error); return; }
+  render(r); await loadLog();
+}
+document.getElementById('subList').addEventListener('click', function(ev){
+  const b = ev.target.closest('button[data-act]');
+  if (!b) return;
+  const s = (S && S.subs) ? S.subs[parseInt(b.getAttribute('data-idx'), 10)] : null;
+  if (!s) return;
+  if (b.getAttribute('data-act') === 'use') loadSub(s.url);
+  else deleteSub(s.url);
+});
 async function toggleVPN(){
   const on = !(S && (S.running || S.enabled));
   const b = document.getElementById('btnToggle'); b.disabled = true;
