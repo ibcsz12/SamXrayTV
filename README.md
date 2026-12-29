@@ -20,6 +20,16 @@
 
 No PC on the network is required at runtime: everything is installed on the TV once and started from Tizen's own user session at boot.
 
+## ✅ Tested Firmware
+
+Root bootstrap depends on the firmware still allowing the `archive-root` route through `sdbd-tarlauncher`; Samsung has closed it on newer firmware. The configuration below is verified end-to-end:
+
+| Model | Year | Tizen | Status | Notes |
+|-------|------|-------|--------|-------|
+| `UE43AU7170UXRU` | 2021 | 6.0 | ✅ Works | install over SDB, watchdog recovery after `kill -9` (~14 s), web panel and VPN verified |
+
+If your model/firmware is not listed, run the installer and check `rootboot.log` on the TV — an `archive-root` / `sdbd-tarlauncher` error means the firmware does not allow the root route.
+
 ## ✨ Features
 
 - **Native VLESS client** — powered by `xray-core` (`v26.12.22`), no external app or runtime dependencies beyond the .NET runtime already present on Tizen.
@@ -64,6 +74,9 @@ TV boot
 - Tizen's built-in `/usr/bin/dotnet` runtime, `vconftool`, `iptables` and `curl` (all standard on Tizen 6.0+ / supported firmware).
 - The `aroot` route requires `sdbd-tarlauncher` with the `archive-root` capability provided by `SamsungTvArchiveRoot.dll`.
 
+**Installing a prebuilt release (Linux)**
+- `openssl`, `curl`, `tar` and Samsung `sdb` (standalone or from Tizen Studio). No Go or .NET toolchain is required.
+
 **Build host (Linux)**
 - Go **1.27+** (module uses `go 1.27` and a `xray-core` pseudo-version resolved through the Go module proxy).
 - .NET SDK **8.0** with the `netcoreapp3.1` targeting pack (NuGet `microsoft.netcore.app.ref` restores automatically; build with `CheckEolTargetFramework=false`, already set in the `.csproj` files).
@@ -71,6 +84,20 @@ TV boot
 - Samsung `sdb` (standalone or from Tizen Studio).
 
 ## 🚀 Quick Start
+
+### Option A — prebuilt release (no Go / .NET needed)
+
+Download `samxraytv-v*.tar.gz` from [Releases](https://github.com/ibcsz12/SamXrayTV/releases), unpack it and run the installer:
+
+```bash
+tar -xzf samxraytv-v*.tar.gz
+cd samxraytv-v*
+./scripts/install.sh <TV_IP> --skip-build
+```
+
+The archive already contains the compiled `samxraytv` ARM binary, all `.dll` assemblies, root scripts and the installer. On the first run `scripts/sign.sh` (called by the installer) generates your personal `build/keys/private.pem`, signs `pkg.tar.gz` and pushes everything over SDB. The only tools required on your machine are `openssl`, `curl`, `tar` and Samsung `sdb`.
+
+### Option B — build from source
 
 Clone and run the installer from a machine on the same network as the TV:
 
@@ -92,7 +119,7 @@ If `./sdb` is already in your `PATH`, just run:
 Useful variants:
 
 ```bash
-./scripts/install.sh <TV_IP> --skip-build        # reuse ./build if already built
+./scripts/install.sh <TV_IP> --skip-build        # reuse ./build (already built or unpacked from a release)
 ./scripts/install.sh <TV_IP> --sdb ./sdb         # explicit sdb binary
 OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
 ```
@@ -102,13 +129,14 @@ What the installer does, in order:
 1. Runs `scripts/build.sh` unless `--skip-build` is given:
    - compiles the Go client for `linux/arm` (`GOARM=7`, static, entry at `0xb7001000`, stripped);
    - builds the four C# projects (`samxraytv-boot`, `samxraytv-proxy`, `goloader`, `SamsungTvArchiveRoot`) for `netcoreapp3.1`;
-   - generates an RSA-2048 signing key in `build/keys/` (if absent), packs `root/launch.sh` into `pkg.tar.gz` and signs it with SHA-256.
-2. Connects to the TV via `sdb` on port `26101` or `26102`.
-3. Creates `/opt/usr/home/owner/share/samxraytv` and pushes the runtime files, `watchdog.sh`, `ads_hosts`, `aroot/*` and the C# assemblies.
-4. Downloads `geoip.dat` and `geosite.dat` (Loyalsoldier `v2ray-rules-dat`) if they are not present locally and pushes them to the TV.
-5. Writes systemd user units `samxraytv-boot.service` and `samxraytv-proxy.service` to `/opt/usr/home/owner/.config/systemd/user/` and links them into `default.target.wants`.
-6. Triggers `sdb_launch.sh` through the SDB shell injection so `archive-root` runs `launch.sh` as root: mounts the ad-block hosts, starts the watchdog and the app.
-7. Waits for `http://<TV_IP>:18080/api/status` and prints the current status JSON.
+   - packs `root/launch.sh` into `pkg.tar.gz`.
+2. Runs `scripts/sign.sh`: generates `build/keys/private.pem` (RSA-2048) if missing, derives `aroot/public.pem`, signs `pkg.tar.gz` with SHA-256 and verifies the signature.
+3. Connects to the TV via `sdb` on port `26101` or `26102`.
+4. Creates `/opt/usr/home/owner/share/samxraytv` and pushes the runtime files, `watchdog.sh`, `ads_hosts`, `aroot/*` and the C# assemblies.
+5. Downloads `geoip.dat` and `geosite.dat` (Loyalsoldier `v2ray-rules-dat`) if they are not present locally and pushes them to the TV.
+6. Writes systemd user units `samxraytv-boot.service` and `samxraytv-proxy.service` to `/opt/usr/home/owner/.config/systemd/user/` and links them into `default.target.wants`.
+7. Triggers `sdb_launch.sh` through the SDB shell injection so `archive-root` runs `launch.sh` as root: mounts the ad-block hosts, starts the watchdog and the app.
+8. Waits for `http://<TV_IP>:18080/api/status` and prints the current status JSON.
 
 Then open the panel in a browser:
 
@@ -146,14 +174,14 @@ build/
 │   ├── watchdog.sh
 │   └── ads_hosts
 ├── aroot/               # push to .../samxraytv/aroot
-│   ├── pkg.tar.gz       # signed root boot package (contains launch.sh)
+│   ├── pkg.tar.gz       # root boot package (contains launch.sh)
 │   ├── pkg.tar.gz.signature
 │   ├── public.pem
 │   ├── passwd
 │   ├── sdb_launch.sh
 │   └── SamsungTvArchiveRoot.dll / .runtimeconfig.json
 ├── cs/                  # intermediate .NET build output
-└── keys/                # RSA key pair generated by build.sh (DO NOT COMMIT)
+└── keys/                # RSA key pair generated by scripts/sign.sh (DO NOT COMMIT)
 ```
 
 Run the Go tests:
@@ -161,6 +189,8 @@ Run the Go tests:
 ```bash
 cd client && go test ./...
 ```
+
+Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) runs the same build in GitHub Actions and attaches `samxraytv-v1.0.0.tar.gz` plus its `.sha256` to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `scripts/install.sh` and `scripts/sign.sh`; the signing key is generated locally on the user's machine and never leaves it.
 
 ## 🖥 Usage
 
@@ -301,7 +331,7 @@ If the xray process dies unexpectedly, the `SAMXRAYTV` NAT chain can still redir
 <details>
 <summary><b>Where does the build signing key live?</b></summary>
 
-`build/keys/private.pem` is generated by `scripts/build.sh` on first run. It is ignored by `.gitignore` along with `*.pem`, `*.signature`, `*.tar.gz` and `build/`. Back it up if you plan to rebuild and update the TV; the TV verifies packages against the matching `aroot/public.pem`.
+`build/keys/private.pem` is generated by `scripts/sign.sh` on first install (the installer calls it automatically; after a local `scripts/build.sh` it is used when already present). It is ignored by `.gitignore` along with `*.pem`, `*.signature`, `*.tar.gz` and `build/`. A prebuilt release archive never ships a key or a signature: your machine generates its own `private.pem` and signs `pkg.tar.gz` before pushing. Back the key up if you plan to update the TV later; the TV verifies packages against the matching `aroot/public.pem`.
 </details>
 
 <details>

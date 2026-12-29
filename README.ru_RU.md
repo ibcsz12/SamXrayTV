@@ -20,6 +20,16 @@
 
 Компьютер в сети при работе не нужен: всё ставится на ТВ один раз и стартует из пользовательской сессии Tizen при загрузке.
 
+## ✅ Проверенные прошивки
+
+Root-бутстрап зависит от того, разрешает ли прошивка маршрут `archive-root` через `sdbd-tarlauncher`; на новых прошивках Samsung его закрывает. Ниже конфигурация, проверенная end-to-end:
+
+| Модель | Год | Tizen | Статус | Примечания |
+|--------|-----|-------|--------|------------|
+| `UE43AU7170UXRU` | 2021 | 6.0 | ✅ Работает | установка по SDB, подъём watchdog после `kill -9` (~14 с), панель и VPN проверены |
+
+Если вашей модели/прошивки нет в списке, запустите установщик и посмотрите `rootboot.log` на ТВ — ошибка `archive-root` / `sdbd-tarlauncher` означает, что прошивка не даёт сделать root.
+
 ## ✨ Возможности
 
 - **Нативный VLESS-клиент** — на базе `xray-core` (`v26.12.22`), без внешних приложений и зависимостей, кроме уже встроенного в Tizen рантайма .NET.
@@ -64,6 +74,9 @@
 - Встроенный в Tizen `/usr/bin/dotnet`, `vconftool`, `iptables` и `curl` (стандартно на Tizen 6.0+ / поддерживаемых прошивках).
 - Для `aroot`-маршрута нужен `sdbd-tarlauncher` с возможностью `archive-root`, которую даёт `SamsungTvArchiveRoot.dll`.
 
+**Установка готового релиза (Linux)**
+- `openssl`, `curl`, `tar` и Samsung `sdb` (отдельно или из Tizen Studio). Go и .NET не нужны.
+
 **Машина для сборки (Linux)**
 - Go **1.27+** (модуль использует `go 1.27` и псевдоверсию `xray-core` через Go module proxy).
 - .NET SDK **8.0** с targeting pack `netcoreapp3.1` (NuGet `microsoft.netcore.app.ref` подтянется автоматически; сборка с `CheckEolTargetFramework=false` уже выставлена в `.csproj`).
@@ -71,6 +84,20 @@
 - Samsung `sdb` (отдельно или из Tizen Studio).
 
 ## 🚀 Быстрый старт
+
+### Вариант A — готовый релиз (Go / .NET не нужны)
+
+Скачайте `samxraytv-v*.tar.gz` из [Releases](https://github.com/ibcsz12/SamXrayTV/releases), распакуйте и запустите установщик:
+
+```bash
+tar -xzf samxraytv-v*.tar.gz
+cd samxraytv-v*
+./scripts/install.sh <TV_IP> --skip-build
+```
+
+В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, root-скрипты и установщик. При первом запуске `scripts/sign.sh` (его вызывает установщик) генерирует ваш личный `build/keys/private.pem`, подписывает `pkg.tar.gz` и заливает всё по SDB. На машине нужны только `openssl`, `curl`, `tar` и Samsung `sdb`.
+
+### Вариант B — сборка из исходников
 
 Клонируйте репозиторий и запустите установщик с машины в той же сети, что и ТВ:
 
@@ -92,7 +119,7 @@ export SDB=/path/to/sdb
 Полезные варианты:
 
 ```bash
-./scripts/install.sh <TV_IP> --skip-build        # использовать уже собранное в ./build
+./scripts/install.sh <TV_IP> --skip-build        # использовать ./build (собранный или из релиза)
 ./scripts/install.sh <TV_IP> --sdb ./sdb         # указать путь к sdb
 OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
 ```
@@ -102,13 +129,14 @@ OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
 1. Запускает `scripts/build.sh`, если не указан `--skip-build`:
    - собирает Go-клиент под `linux/arm` (`GOARM=7`, статически, entry `0xb7001000`, stripped);
    - собирает четыре C#-проекта (`samxraytv-boot`, `samxraytv-proxy`, `goloader`, `SamsungTvArchiveRoot`) под `netcoreapp3.1`;
-   - генерирует RSA-2048 ключ подписи в `build/keys/` (если его нет), упаковывает `root/launch.sh` в `pkg.tar.gz` и подписывает SHA-256.
-2. Подключается к ТВ по `sdb` через порт `26101` или `26102`.
-3. Создаёт `/opt/usr/home/owner/share/samxraytv`, заливает рантайм-файлы, `watchdog.sh`, `ads_hosts`, `aroot/*` и C#-сборки.
-4. Скачивает `geoip.dat` и `geosite.dat` (Loyalsoldier `v2ray-rules-dat`), если их нет локально, и заливает на ТВ.
-5. Пишет пользовательские systemd-юниты `samxraytv-boot.service` и `samxraytv-proxy.service` в `/opt/usr/home/owner/.config/systemd/user/` и создаёт симлинки в `default.target.wants`.
-6. Дёргает `sdb_launch.sh` через SDB-инъекцию: `archive-root` выполняет `launch.sh` от root — монтирует hosts, запускает watchdog и приложение.
-7. Ждёт `http://<TV_IP>:18080/api/status` и печатает JSON статуса.
+   - упаковывает `root/launch.sh` в `pkg.tar.gz`.
+2. Запускает `scripts/sign.sh`: генерирует `build/keys/private.pem` (RSA-2048), если его нет, получает `aroot/public.pem`, подписывает `pkg.tar.gz` по SHA-256 и проверяет подпись.
+3. Подключается к ТВ по `sdb` через порт `26101` или `26102`.
+4. Создаёт `/opt/usr/home/owner/share/samxraytv`, заливает рантайм-файлы, `watchdog.sh`, `ads_hosts`, `aroot/*` и C#-сборки.
+5. Скачивает `geoip.dat` и `geosite.dat` (Loyalsoldier `v2ray-rules-dat`), если их нет локально, и заливает на ТВ.
+6. Пишет пользовательские systemd-юниты `samxraytv-boot.service` и `samxraytv-proxy.service` в `/opt/usr/home/owner/.config/systemd/user/` и создаёт симлинки в `default.target.wants`.
+7. Дёргает `sdb_launch.sh` через SDB-инъекцию: `archive-root` выполняет `launch.sh` от root — монтирует hosts, запускает watchdog и приложение.
+8. Ждёт `http://<TV_IP>:18080/api/status` и печатает JSON статуса.
 
 Затем откройте панель в браузере:
 
@@ -146,14 +174,14 @@ build/
 │   ├── watchdog.sh
 │   └── ads_hosts
 ├── aroot/               # заливается в .../samxraytv/aroot
-│   ├── pkg.tar.gz       # подписанный root-пакет (внутри launch.sh)
+│   ├── pkg.tar.gz       # root-пакет (внутри launch.sh)
 │   ├── pkg.tar.gz.signature
 │   ├── public.pem
 │   ├── passwd
 │   ├── sdb_launch.sh
 │   └── SamsungTvArchiveRoot.dll / .runtimeconfig.json
 ├── cs/                  # промежуточный вывод .NET
-└── keys/                # RSA-ключи, сгенерированные build.sh (НЕ КОММИТИТЬ)
+└── keys/                # RSA-ключи, сгенерированные scripts/sign.sh (НЕ КОММИТИТЬ)
 ```
 
 Тесты:
@@ -161,6 +189,8 @@ build/
 ```bash
 cd client && go test ./...
 ```
+
+Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `scripts/install.sh` и `scripts/sign.sh`; ключ подписи генерируется локально на машине пользователя и никуда не уходит.
 
 ## 🖥 Использование
 
@@ -301,7 +331,7 @@ cat /opt/usr/home/owner/share/samxraytv/app.log
 <details>
 <summary><b>Где ключ подписи сборки?</b></summary>
 
-`build/keys/private.pem` генерируется `scripts/build.sh` при первом запуске. Он игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Сохраните его, если планируете пересобирать и обновлять ТВ: ТВ проверяет пакеты по парному `aroot/public.pem`.
+`build/keys/private.pem` генерируется `scripts/sign.sh` при первой установке (установщик вызывает его сам; после локального `scripts/build.sh` используется, если ключ уже есть). Он игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключ и подпись: ваша машина генерирует свой `private.pem` и подписывает `pkg.tar.gz` перед пушем. Сохраните ключ, если планируете обновлять ТВ позже: ТВ проверяет пакеты по парному `aroot/public.pem`.
 </details>
 
 <details>

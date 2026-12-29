@@ -15,7 +15,6 @@ need() {
 }
 need "$GO_BIN"
 need "$DOTNET_BIN"
-need openssl
 need tar
 
 rm -rf "$OUT/tv" "$OUT/aroot" "$OUT/cs"
@@ -46,27 +45,23 @@ cp "$ROOT/root/ads_hosts" "$ROOT/root/watchdog.sh" "$OUT/tv/"
 chmod 755 "$OUT/tv/samxraytv" "$OUT/tv/watchdog.sh"
 
 echo "==> archive-root package"
-if [ ! -f "$OUT/keys/private.pem" ]; then
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
-    -out "$OUT/keys/private.pem" >/dev/null 2>&1
-fi
-openssl pkey -in "$OUT/keys/private.pem" -pubout -out "$OUT/keys/public.pem"
-
 cp "$ROOT/root/launch.sh" "$OUT/aroot/launch.sh"
 chmod 600 "$OUT/aroot/launch.sh"
 tar --format=ustar --owner=0 --group=0 --mtime=@0 --mode=0600 \
   -czf "$OUT/aroot/pkg.tar.gz" -C "$OUT/aroot" launch.sh
 rm -f "$OUT/aroot/launch.sh"
-openssl dgst -sha256 -sign "$OUT/keys/private.pem" \
-  -out "$OUT/aroot/pkg.tar.gz.signature" "$OUT/aroot/pkg.tar.gz"
-openssl dgst -sha256 -verify "$OUT/keys/public.pem" \
-  -signature "$OUT/aroot/pkg.tar.gz.signature" "$OUT/aroot/pkg.tar.gz"
-
-cp "$OUT/keys/public.pem" "$OUT/aroot/public.pem"
 printf 'owner:x:0:0:owner:/home/owner:/bin/sh\n' > "$OUT/aroot/passwd"
 cp "$OUT/cs/payload/SamsungTvArchiveRoot.dll" \
   "$OUT/cs/payload/SamsungTvArchiveRoot.runtimeconfig.json" "$OUT/aroot/"
 cp "$ROOT/root/sdb_launch.sh" "$OUT/aroot/sdb_launch.sh"
 chmod 755 "$OUT/aroot/sdb_launch.sh"
+
+# Key stays on the machine that installs to the TV; CI builds leave pkg.tar.gz
+# unsigned and scripts/sign.sh (called by install.sh) signs it locally.
+if [ -f "$OUT/keys/private.pem" ]; then
+  bash "$ROOT/scripts/sign.sh" "$OUT"
+else
+  echo "==> no $OUT/keys/private.pem yet: pkg.tar.gz left unsigned (install.sh will generate the key and sign)"
+fi
 
 echo "==> done: $OUT/tv and $OUT/aroot"

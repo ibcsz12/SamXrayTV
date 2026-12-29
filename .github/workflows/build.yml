@@ -50,20 +50,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: samxraytv-build
-          path: dist
+          path: pkg/samxraytv-${{ github.ref_name }}/build
 
       - name: Pack release bundle
         run: |
-          cd dist
-          tar -czf "../samxraytv-${GITHUB_REF_NAME}.tar.gz" tv aroot
-          cd ..
+          set -euo pipefail
+          STAGE="pkg/samxraytv-${GITHUB_REF_NAME}"
+          mkdir -p "$STAGE/scripts"
+          cp scripts/install.sh scripts/sign.sh "$STAGE/scripts/"
+          cp README.md README.ru_RU.md LICENSE "$STAGE/"
+          # Never ship a signing key or a signature from another key:
+          # the user's install.sh generates private.pem and signs locally.
+          rm -rf "$STAGE/build/keys" \
+            "$STAGE/build/aroot/pkg.tar.gz.signature" \
+            "$STAGE/build/aroot/public.pem"
+          tar -C pkg -czf "samxraytv-${GITHUB_REF_NAME}.tar.gz" "samxraytv-${GITHUB_REF_NAME}"
           sha256sum "samxraytv-${GITHUB_REF_NAME}.tar.gz" > "samxraytv-${GITHUB_REF_NAME}.tar.gz.sha256"
+          ls -la samxraytv-${GITHUB_REF_NAME}*
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             samxraytv-*.tar.gz
             samxraytv-*.tar.gz.sha256
+          generate_release_notes: true

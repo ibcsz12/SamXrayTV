@@ -35,8 +35,12 @@ command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
 if [ "$SKIP_BUILD" -eq 0 ]; then
   bash "$ROOT/scripts/build.sh"
 fi
-for f in tv/samxraytv tv/goloader.dll aroot/pkg.tar.gz aroot/public.pem; do
-  [ -f "$BUILD_DIR/$f" ] || { echo "missing $BUILD_DIR/$f (run scripts/build.sh first)" >&2; exit 1; }
+for f in tv/samxraytv tv/goloader.dll aroot/pkg.tar.gz; do
+  [ -f "$BUILD_DIR/$f" ] || { echo "missing $BUILD_DIR/$f (run scripts/build.sh first or unpack a release archive)" >&2; exit 1; }
+done
+bash "$ROOT/scripts/sign.sh" "$BUILD_DIR"
+for f in aroot/pkg.tar.gz.signature aroot/public.pem; do
+  [ -f "$BUILD_DIR/$f" ] || { echo "missing $BUILD_DIR/$f after signing" >&2; exit 1; }
 done
 
 SERIAL=""
