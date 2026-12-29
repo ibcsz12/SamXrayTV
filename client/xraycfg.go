@@ -1,0 +1,255 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	redirectPort   = 12345
+	dnsInboundPort = 12353
+	socksPort      = 10808
+	httpProxyPort  = 10809
+	dnsServerIP    = "1.1.1.1"
+	dnsServerPort  = 53
+	probeURL       = "https://www.gstatic.com/generate_204"
+)
+
+func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
+	if len(meta.Servers) == 0 {
+		return nil, errors.New("нет серверов в подписке")
+	}
+	if selected < 0 || selected >= len(meta.Servers) {
+		selected = -1
+	}
+
+	inbounds := []map[string]any{
+		{
+			"tag":      "redirect-in",
+			"listen":   "127.0.0.1",
+			"port":     redirectPort,
+			"protocol": "dokodemo-door",
+			"settings": map[string]any{
+				"network":        "tcp,udp",
+				"followRedirect": true,
+			},
+			"sniffing": map[string]any{
+				"enabled":      true,
+				"destOverride": []string{"http", "tls"},
+			},
+		},
+		{
+			"tag":      "dns-in",
+			"listen":   "127.0.0.1",
+			"port":     dnsInboundPort,
+			"protocol": "dokodemo-door",
+			"settings": map[string]any{
+				"address": dnsServerIP,
+				"port":    dnsServerPort,
+				"network": "tcp,udp",
+			},
+		},
+		{
+			"tag":      "socks-in",
+			"listen":   "127.0.0.1",
+			"port":     socksPort,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"auth": "noauth",
+				"udp":  true,
+			},
+		},
+		{
+			"tag":      "http-in",
+			"listen":   "127.0.0.1",
+			"port":     httpProxyPort,
+			"protocol": "http",
+		},
+	}
+
+	outbounds := make([]map[string]any, 0, len(meta.Servers)+2)
+	selectors := make([]string, 0, len(meta.Servers))
+	for i := range meta.Servers {
+		s := &meta.Servers[i]
+		tag := s.Tag
+		if tag == "" {
+			tag = fmt.Sprintf("srv-%d", i)
+		}
+		selectors = append(selectors, tag)
+		ob, err := buildOutbound(s, tag)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", s.Name, err)
+		}
+		outbounds = append(outbounds, ob)
+	}
+	outbounds = append(outbounds,
+		map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{}},
+		map[string]any{"tag": "block", "protocol": "blackhole", "settings": map[string]any{}},
+	)
+
+	rules := []map[string]any{
+		{"type": "field", "domain": []string{"geosite:category-ads-all"}, "outboundTag": "block"},
+		{"type": "field", "ip": []string{"geoip:private"}, "outboundTag": "direct"},
+		{"type": "field", "domain": []string{"geosite:category-ru"}, "outboundTag": "direct"},
+		{"type": "field", "ip": []string{"geoip:ru"}, "outboundTag": "direct"},
+	}
+
+	routing := map[string]any{
+		"domainStrategy": "AsIs",
+	}
+
+	cfg := map[string]any{
+		"log": map[string]any{
+			"access":   "none",
+			"error":    filepath.Join(dir, "xray.log"),
+			"logLevel": "warning",
+		},
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"routing":   routing,
+	}
+
+	if selected >= 0 {
+		rules = append(rules, map[string]any{
+			"type":        "field",
+			"network":     "tcp,udp",
+			"outboundTag": selectors[selected],
+		})
+	} else {
+		rules = append(rules, map[string]any{
+			"type":        "field",
+			"network":     "tcp,udp",
+			"balancerTag": "proxy",
+		})
+		routing["balancers"] = []map[string]any{
+			{
+				"tag":      "proxy",
+				"selector": selectors,
+				"strategy": map[string]any{"type": "leastPing"},
+			},
+		}
+		cfg["observatory"] = map[string]any{
+			"subjectSelector":   selectors,
+			"probeURL":          probeURL,
+			"probeInterval":     "30s",
+			"enableConcurrency": true,
+		}
+	}
+	routing["rules"] = rules
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func buildOutbound(s *Server, tag string) (map[string]any, error) {
+	settings := map[string]any{
+		"address":    s.Address,
+		"port":       s.Port,
+		"id":         s.UUID,
+		"encryption": s.Encryption,
+	}
+	if s.Flow != "" && s.Type == "tcp" {
+		settings["flow"] = s.Flow
+	}
+	ob := map[string]any{
+		"tag":      tag,
+		"protocol": s.Protocol,
+		"settings": settings,
+	}
+	network := s.Type
+	if network == "" {
+		network = "tcp"
+	}
+	ss := map[string]any{
+		"network":  network,
+		"security": s.Security,
+	}
+	switch s.Security {
+	case "tls":
+		tls := map[string]any{}
+		if s.SNI != "" {
+			tls["serverName"] = s.SNI
+		}
+		if len(s.ALPN) > 0 {
+			tls["alpn"] = s.ALPN
+		}
+		if s.Fingerprint != "" {
+			tls["fingerprint"] = s.Fingerprint
+		}
+		if s.CertName != "" && net.ParseIP(s.SNI) != nil {
+			tls["verifyPeerCertByName"] = s.CertName
+		}
+		ss["tlsSettings"] = tls
+	case "reality":
+		rs := map[string]any{}
+		if s.SNI != "" {
+			rs["serverName"] = s.SNI
+		}
+		if s.Fingerprint != "" {
+			rs["fingerprint"] = s.Fingerprint
+		}
+		if s.PublicKey != "" {
+			rs["publicKey"] = s.PublicKey
+		}
+		if s.ShortID != "" {
+			rs["shortId"] = s.ShortID
+		}
+		if s.SpiderX != "" {
+			rs["spiderX"] = s.SpiderX
+		}
+		ss["realitySettings"] = rs
+	case "none", "":
+		ss["security"] = "none"
+	default:
+		return nil, errors.New("неизвестный security: " + s.Security)
+	}
+
+	switch network {
+	case "ws":
+		ws := map[string]any{"path": "/"}
+		if s.Path != "" {
+			ws["path"] = s.Path
+		}
+		if s.Host != "" {
+			ws["host"] = s.Host
+		}
+		ss["wsSettings"] = ws
+	case "grpc":
+		gs := map[string]any{}
+		if s.ServiceName != "" {
+			gs["serviceName"] = s.ServiceName
+		}
+		if strings.EqualFold(s.Mode, "multi") {
+			gs["multiMode"] = true
+		}
+		ss["grpcSettings"] = gs
+	case "http":
+		hs := map[string]any{}
+		if s.Path != "" {
+			hs["path"] = []string{s.Path}
+		}
+		if s.Host != "" {
+			hs["host"] = []string{s.Host}
+		}
+		ss["httpSettings"] = hs
+	case "tcp":
+	default:
+		return nil, errors.New("неизвестный транспорт: " + network)
+	}
+	ob["streamSettings"] = ss
+	return ob, nil
+}
+
+func serverIPs(servers []Server) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range servers {
+		if net.ParseIP(s.Address) != nil && !seen[s.Address] {
+			seen[s.Address] = true
+			out = append(out, s.Address)
+		}
+	}
+	return out
+}

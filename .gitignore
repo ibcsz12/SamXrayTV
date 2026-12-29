@@ -1,0 +1,23 @@
+# Build artifacts and local keys
+/build/
+dist/
+*.tar.gz
+*.signature
+*.pem
+!aroot/public.pem
+
+# .NET
+**/obj/
+**/bin/
+
+# Go
+*.exe
+*.test
+*.out
+
+# OS/editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

@@ -1,0 +1,64 @@
+127.0.0.1 localhost localhost.localdomain
+::1 localhost localhost.localdomain localhost6
+# --- Samsung Ads ---
+0.0.0.0 samsungads.com
+0.0.0.0 ads.samsungads.com
+0.0.0.0 ad.samsungads.com
+0.0.0.0 config.samsungads.com
+0.0.0.0 events.samsungads.com
+0.0.0.0 dsp.samsungads.com
+0.0.0.0 rtb-config.samsungads.com
+0.0.0.0 tvp-ads-log.samsungads.com
+0.0.0.0 tvp-interactive-ad.samsungads.com
+0.0.0.0 ad-server.samsungads.com
+0.0.0.0 samsungadhub.com
+0.0.0.0 ad.samsungadhub.com
+0.0.0.0 rd.samsungadhub.com
+0.0.0.0 samsungtvads.com
+0.0.0.0 ads.samsung.com
+0.0.0.0 ad.samsung.com
+0.0.0.0 samsungtv-d.openx.net
+0.0.0.0 samsungads.adsmeasurement.com
+0.0.0.0 tvx.adgrx.com
+0.0.0.0 cdn-stv.adgrx.com
+0.0.0.0 catalyst.adgrx.com
+0.0.0.0 img-resize-cdn-prod.samsungnyc.com
+# --- ACR / telemetry ---
+0.0.0.0 samsungacr.com
+0.0.0.0 log-ingestion.samsungacr.com
+0.0.0.0 log-ingestion-eu.samsungacr.com
+0.0.0.0 log-config.samsungacr.com
+0.0.0.0 log-1.samsungacr.com
+0.0.0.0 log-2.samsungacr.com
+0.0.0.0 log-3.samsungacr.com
+0.0.0.0 s3-config.samsungacr.com
+0.0.0.0 acr0.samsungcloudsolution.com
+0.0.0.0 lcprd1.samsungcloudsolution.net
+0.0.0.0 lcprd2.samsungcloudsolution.net
+0.0.0.0 devicelog.samsungcloudsolution.net
+# --- Smart Hub / QBE ---
+0.0.0.0 gpm.samsungqbe.com
+0.0.0.0 osb-apps.samsungqbe.com
+0.0.0.0 osb-apps-v2.samsungqbe.com
+0.0.0.0 osb-v2.samsungqbe.com
+0.0.0.0 osb.samsungqbe.com
+0.0.0.0 osb-krsvc.samsungqbe.com
+0.0.0.0 osb-ussvc.samsungqbe.com
+# --- Analytics ---
+0.0.0.0 analytics.bigdata.samsung.com
+0.0.0.0 bigdata.ssp.samsung.com
+0.0.0.0 insights.samsung.com
+0.0.0.0 nmetrics.samsung.com
+0.0.0.0 smetrics.samsung.com
+0.0.0.0 event-tracking.samsung.com
+0.0.0.0 dc.dqa.samsung.com
+0.0.0.0 dc.di.atlas.samsung.com
+0.0.0.0 atlas.samsung.com
+0.0.0.0 runestone.samsung.com
+# --- Other ---
+0.0.0.0 connecttv.pelmorex.com
+0.0.0.0 internetat.tv
+0.0.0.0 log.internetat.tv
+0.0.0.0 game.internetat.tv
+0.0.0.0 samsungrm.net
+0.0.0.0 samsungdm.com
