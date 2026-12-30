@@ -73,22 +73,32 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func (a *App) routes() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	// /healthz is intentionally unauthenticated and carries no state: the TV
+	// watchdog, service.js and the installer poll it to see if the app is up.
+	mux.HandleFunc("/healthz", a.handleHealthz)
+	mux.HandleFunc("/auth", a.handleAuthPage)
+	mux.HandleFunc("/auth/logout", a.handleLogout)
+	mux.HandleFunc("/", a.withAuth(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, indexHTML)
-	})
-	mux.HandleFunc("/api/status", a.handleStatus)
-	mux.HandleFunc("/api/sub", a.handleSub)
-	mux.HandleFunc("/api/sub/delete", a.handleSubDelete)
-	mux.HandleFunc("/api/select", a.handleSelect)
-	mux.HandleFunc("/api/toggle", a.handleToggle)
-	mux.HandleFunc("/api/ip", a.handleIP)
-	mux.HandleFunc("/api/log", a.handleLog)
+	}))
+	mux.HandleFunc("/api/status", a.withAuth(a.handleStatus))
+	mux.HandleFunc("/api/sub", a.withAuth(a.handleSub))
+	mux.HandleFunc("/api/sub/delete", a.withAuth(a.handleSubDelete))
+	mux.HandleFunc("/api/select", a.withAuth(a.handleSelect))
+	mux.HandleFunc("/api/toggle", a.withAuth(a.handleToggle))
+	mux.HandleFunc("/api/ip", a.withAuth(a.handleIP))
+	mux.HandleFunc("/api/log", a.withAuth(a.handleLog))
 	return mux
+}
+
+func (a *App) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -381,8 +391,15 @@ pre { background: #010409; border: 1px solid #21262d; border-radius: 7px; paddin
 </head>
 <body>
 <div class="wrap">
-  <h1>SamXrayTV</h1>
-  <div class="sub">VLESS-клиент для телевизора · Happ-совместимые подписки</div>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+    <div>
+      <h1>SamXrayTV</h1>
+      <div class="sub">VLESS-клиент для телевизора · Happ-совместимые подписки</div>
+    </div>
+    <form method="post" action="/auth/logout" style="margin:0">
+      <button type="submit" style="padding:7px 11px;font-size:13px">Выйти</button>
+    </form>
+  </div>
 
   <div class="card">
     <label>Ссылка подписки</label>

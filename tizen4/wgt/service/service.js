@@ -4,13 +4,28 @@ var fs = require('fs');
 var cp = require('child_process');
 var os = require('os');
 var zlib = require('zlib');
+var url = require('url');
+var querystring = require('querystring');
+var crypto = require('crypto');
 var PORT = parseInt(process.env.ROOTPROBE_PORT || '18734', 10);
+var BIND_ADDR = process.env.ROOTPROBE_BIND || '0.0.0.0';
 var APP_DIR = process.env.SAMXRAY_DIR || '/opt/usr/home/owner/share/samxraytv';
 var APP_BIN = APP_DIR + '/samxraytv';
 var LOADER_PATH = APP_DIR + '/elfloader.js';
 var APP_LISTEN = process.env.SAMXRAY_LISTEN || ':18080';
 var APP_PORT = parseInt(String(APP_LISTEN).split(':').pop() || '18080', 10);
 var LOG = '/tmp/rootprobe-service.log';
+var TOKEN_FILE = APP_DIR + '/probe.token';
+var DEBUG_FILE = APP_DIR + '/probe.debug';
+var STAGE_DIR = process.env.ROOTPROBE_STAGE_DIR || '/home/owner/share/tmp/sdk_tools';
+var BOOT_TOKEN_FILE = STAGE_DIR + '/.probe.token';
+var BOOT_DEBUG_FILE = STAGE_DIR + '/.probe.debug';
+var MODE_600 = 384; // 0o600
+var MAX_BODY = 1024 * 1024;
+var server = null;
+var sockets = [];
+var rootReady = false;
+var nextListenAttempt = 0;
 var GEO_DIR = '/tmp/samxray-geo';
 var SCAN_B64 = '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';
 var SCAN = new Buffer(SCAN_B64, 'base64');
@@ -206,23 +221,13 @@ function send(res, code, body) {
   res.writeHead(code, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'});
   res.end(body);
 }
-function qs(url) {
-  var out = {};
-  var i = url.indexOf('?');
-  if (i < 0) return out;
-  var parts = url.slice(i + 1).split('&');
-  for (var k = 0; k < parts.length; k++) {
-    var p = parts[k].split('=');
-    if (!p[0]) continue;
-    out[decodeURIComponent(p[0])] = decodeURIComponent((p[1] || '').replace(/\+/g, ' '));
-  }
-  return out;
-}
 function diag() {
   return [
     'uid=' + (typeof process.getuid === 'function' ? process.getuid() : 'n/a'),
     'gid=' + (typeof process.getgid === 'function' ? process.getgid() : 'n/a'),
     'root=' + rootOk,
+    'api=2',
+    'auth=token',
     'node=' + process.version,
     'cwd=' + process.cwd(),
     'dirname=' + __dirname,
@@ -269,7 +274,7 @@ function appHealthy(cb) {
   // watchdog hung forever on a stale listener; the hard timer breaks it.
   timer = setTimeout(function () { fin(false); }, 10000);
   try {
-    req = http.get({ host: '127.0.0.1', port: APP_PORT, path: '/api/status' }, function (res) {
+    req = http.get({ host: '127.0.0.1', port: APP_PORT, path: '/healthz' }, function (res) {
       res.resume();
       res.on('end', function () { fin(res.statusCode === 200); });
       res.on('error', function () { fin(false); });
@@ -350,36 +355,185 @@ function watchdogTick() {
   });
 }
 
-var server = http.createServer(function (req, res) {
-  var q = qs(req.url);
+function readTrim(path) {
+  try { return String(fs.readFileSync(path, 'utf8')).replace(/^\s+|\s+$/g, ''); } catch (e) { return ''; }
+}
+function currentToken() {
+  var t = readTrim(BOOT_TOKEN_FILE);
+  if (t) return t;
+  t = readTrim(TOKEN_FILE);
+  if (t) return t;
+  return readTrim(process.env.ROOTPROBE_TOKEN || '');
+}
+function debugShellEnabled() {
+  if (process.env.ROOTPROBE_DEBUG_SHELL === '1') return true;
+  if (readTrim(DEBUG_FILE) === '1') return true;
+  if (readTrim(BOOT_DEBUG_FILE) === '1') return true;
+  return false;
+}
+// The installer drops a bootstrap token next to sdb's staging dir before
+// starting the service; copy it into APP_DIR at 0600 so the TV keeps a
+// persistent token after the staging file is removed.
+function syncBootstrap() {
+  var bt = readTrim(BOOT_TOKEN_FILE);
+  if (!bt || readTrim(TOKEN_FILE) === bt) return;
   try {
-    if (req.url.indexOf('/diag') === 0) { send(res, 200, diag()); return; }
-    if (req.url.indexOf('/read') === 0) {
+    fs.writeFileSync(TOKEN_FILE, bt + '\n');
+    fs.chmodSync(TOKEN_FILE, MODE_600);
+  } catch (e) { logLine('bootstrap token err ' + e.message); }
+}
+function sha256(s) { return crypto.createHash('sha256').update(String(s)).digest(); }
+// Tizen 4 ships Node 4.4.3, which predates crypto.timingSafeEqual.
+function tokenOk(got, want) {
+  if (!got || !want) return false;
+  var a = sha256(got);
+  var b = sha256(want);
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+function requestToken(req) {
+  var h = req.headers['x-rootprobe-token'];
+  if (Array.isArray(h)) h = h[0];
+  return h ? String(h) : '';
+}
+function collectParams(req, cb) {
+  var parsed = url.parse(req.url, true);
+  var out = {};
+  var k;
+  if (parsed.query) {
+    for (k in parsed.query) {
+      if (Object.prototype.hasOwnProperty.call(parsed.query, k)) out[k] = parsed.query[k];
+    }
+  }
+  if (req.method !== 'POST') { cb(null, out); return; }
+  var chunks = [];
+  var size = 0;
+  var done = false;
+  function finish(err) {
+    if (done) return;
+    done = true;
+    if (err) { cb(err); return; }
+    var body = Buffer.concat(chunks).toString('utf8');
+    if (body) {
+      var form = querystring.parse(body);
+      for (var qk in form) {
+        if (Object.prototype.hasOwnProperty.call(form, qk)) out[qk] = form[qk];
+      }
+    }
+    cb(null, out);
+  }
+  req.on('data', function (chunk) {
+    size += chunk.length;
+    if (size > MAX_BODY) {
+      finish(new Error('too-large'));
+      try { req.destroy(); } catch (e) {}
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', function () { finish(null); });
+  req.on('error', function () { finish(new Error('read')); });
+}
+function handleRequest(req, res) {
+  var pathname = (url.parse(req.url, true).pathname) || '/';
+  var token = currentToken();
+  if (!token || !tokenOk(requestToken(req), token)) {
+    send(res, 403, 'forbidden\n');
+    return;
+  }
+  if (pathname === '/diag') {
+    send(res, 200, diag());
+    return;
+  }
+  if (pathname === '/read') {
+    if (req.method !== 'GET' && req.method !== 'POST') { send(res, 405, 'method not allowed\n'); return; }
+    collectParams(req, function (err, q) {
+      if (err) { send(res, err.message === 'too-large' ? 413 : 400, 'bad request\n'); return; }
       var p = q.path || '';
-      if (!p) { send(res, 400, 'path required'); return; }
-      send(res, 200, fs.readFileSync(p).toString('utf8'));
-      return;
-    }
-    if (req.url.indexOf('/write') === 0) {
-      var p2 = q.path || '';
-      if (!p2) { send(res, 400, 'path required'); return; }
-      fs.writeFileSync(p2, q.data || '');
-      send(res, 200, 'ok ' + p2);
-      return;
-    }
-    if (req.url.indexOf('/exec') === 0) {
+      if (!p) { send(res, 400, 'path required\n'); return; }
+      try { send(res, 200, fs.readFileSync(p).toString('utf8')); }
+      catch (e) { send(res, 500, 'ERR ' + e.message + '\n'); }
+    });
+    return;
+  }
+  if (pathname === '/write') {
+    if (req.method !== 'POST') { send(res, 405, 'POST only\n'); return; }
+    collectParams(req, function (err, q) {
+      if (err) { send(res, err.message === 'too-large' ? 413 : 400, 'bad request\n'); return; }
+      var p = q.path || '';
+      if (!p) { send(res, 400, 'path required\n'); return; }
+      try { fs.writeFileSync(p, q.data || ''); send(res, 200, 'ok ' + p + '\n'); }
+      catch (e) { send(res, 500, 'ERR ' + e.message + '\n'); }
+    });
+    return;
+  }
+  if (pathname === '/exec') {
+    if (req.method !== 'POST') { send(res, 405, 'POST only\n'); return; }
+    collectParams(req, function (err, q) {
+      if (err) { send(res, err.message === 'too-large' ? 413 : 400, 'bad request\n'); return; }
       var cmd = q.cmd || '';
-      if (!cmd) { send(res, 400, 'cmd required'); return; }
-      cp.exec('/bin/sh -c ' + JSON.stringify(cmd), {timeout: 15000, maxBuffer: 1024 * 1024}, function (err, stdout, stderr) {
-        var out = 'rc=' + (err ? (err.code === undefined ? err.message : err.code) : 0) + '\nSTDOUT:\n' + stdout + '\nSTDERR:\n' + stderr;
+      if (!cmd) { send(res, 400, 'cmd required\n'); return; }
+      cp.exec('/bin/sh -c ' + JSON.stringify(cmd), { timeout: 15000, maxBuffer: 1024 * 1024 }, function (e, stdout, stderr) {
+        var out = 'rc=' + (e ? (e.code === undefined ? e.message : e.code) : 0) + '\nSTDOUT:\n' + stdout + '\nSTDERR:\n' + stderr;
         send(res, 200, out);
       });
-      return;
-    }
-    send(res, 404, 'not found');
-  } catch (e) { send(res, 500, 'ERR ' + e.message + '\n' + (e.stack || '')); }
-});
-server.on('error', function (e) { try { fs.writeFileSync('/tmp/rootprobe-err.log', String(e) + '\n' + (e.stack || '')); } catch (x) {} });
+    });
+    return;
+  }
+  send(res, 404, 'not found\n');
+}
+function startServer() {
+  if (server) return;
+  var srv = http.createServer(function (req, res) {
+    try { handleRequest(req, res); }
+    catch (e) { try { send(res, 500, 'ERR ' + e.message + '\n'); } catch (x) {} }
+  });
+  srv.on('connection', function (sock) {
+    sockets.push(sock);
+    sock.on('close', function () {
+      var idx = sockets.indexOf(sock);
+      if (idx >= 0) sockets.splice(idx, 1);
+    });
+  });
+  srv.on('error', function (e) {
+    try { fs.writeFileSync('/tmp/rootprobe-err.log', String(e) + '\n' + (e.stack || '')); } catch (x) {}
+    logLine('listener error ' + e.message);
+    if (server === srv) stopServer();
+    nextListenAttempt = Date.now() + 5000;
+  });
+  server = srv;
+  try {
+    srv.listen(PORT, BIND_ADDR, function () {
+      try { fs.writeFileSync('/tmp/rootprobe-ready.log', diag()); } catch (e) {}
+      logLine('listening on ' + BIND_ADDR + ':' + PORT);
+    });
+  } catch (e) {
+    logLine('listen throw ' + e.message);
+    server = null;
+    nextListenAttempt = Date.now() + 5000;
+  }
+}
+function stopServer() {
+  var srv = server;
+  server = null;
+  if (!srv) return;
+  try { srv.close(); } catch (e) {}
+  while (sockets.length) {
+    var s = sockets.pop();
+    try { s.destroy(); } catch (e) {}
+  }
+  logLine('debug shell listener closed');
+}
+function syncListener() {
+  if (!rootReady) return;
+  var want = debugShellEnabled();
+  if (want) {
+    if (!server && Date.now() >= nextListenAttempt) startServer();
+  } else if (server) {
+    stopServer();
+  }
+}
 
 process.on('uncaughtException', function (e) { logLine('uncaught ' + (e && e.stack ? e.stack : e)); });
 
@@ -389,13 +543,16 @@ logLine('service boot uid=' + process.getuid() + ' gid=' + process.getgid() + ' 
 ensureRoot(function (ok) {
   logLine('ensureRoot result=' + ok + ' uid=' + process.getuid());
   ensureAulDirs();
-  server.listen(PORT, '0.0.0.0', function () {
-    try { fs.writeFileSync('/tmp/rootprobe-ready.log', diag()); } catch (e) {}
-    logLine('listening on ' + PORT);
-    if (!process.env.ROOTPROBE_NO_APP) {
-      setTimeout(watchdogTick, 100);
-      setInterval(watchdogTick, 5000);
-    }
-  });
+  rootReady = true;
+  syncBootstrap();
+  syncListener();
+  setInterval(function () {
+    syncBootstrap();
+    syncListener();
+  }, 1000);
+  if (!process.env.ROOTPROBE_NO_APP) {
+    setTimeout(watchdogTick, 100);
+    setInterval(watchdogTick, 5000);
+  }
 });
 setInterval(function () { try { fs.writeFileSync('/tmp/rootprobe-alive.log', new Date().toISOString() + '\n'); } catch (e) {} }, 5000);

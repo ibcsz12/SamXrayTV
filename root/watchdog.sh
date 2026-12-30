@@ -69,7 +69,7 @@ start_app() {
 
 health_ok() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS --max-time 4 http://127.0.0.1:18080/api/status >/dev/null 2>&1
+    curl -fsS --max-time 4 http://127.0.0.1:18080/healthz >/dev/null 2>&1
     return $?
   fi
   return 0

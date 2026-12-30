@@ -6,6 +6,9 @@
 #   Tizen 6.0+ -> sdb package-name injection + archive-root + dotnet/goloader
 # Usage: scripts/install.sh <TV_IP> [--skip-build] [--sdb PATH] [--tizen PATH]
 #                            [--tizen-profile NAME] [--try-tizen5]
+#                            [--enable-sdb-proxy] [--enable-debug-shell]
+# Set PANEL_PASS in the environment to pass the panel password non-interactively;
+# ROOTPROBE_TOKEN overrides the Tizen 4 root-probe token.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,11 +22,20 @@ TIZEN_BIN="${TIZEN:-}"
 TIZEN_PROFILE="${TIZEN_PROFILE:-samxraytv}"
 SKIP_BUILD=0
 TRY_TIZEN5=0
+ENABLE_PROXY=0
+ENABLE_DEBUG_SHELL="${ROOTPROBE_DEBUG_SHELL:-0}"
+PANEL_PASS="${PANEL_PASS:-}"
+PANEL_PASS_FILE="$BUILD_DIR/panel.pass"
+PROBE_TOKEN="${ROOTPROBE_TOKEN:-}"
+PROBE_TOKEN_FILE="$BUILD_DIR/probe.token"
+TV4_API_V2=0
 TV_IP=""
 
 usage() {
   echo "usage: $0 <TV_IP> [--skip-build] [--sdb /path/to/sdb] [--tizen /path/to/tizen]" >&2
-  echo "       [--tizen-profile NAME] [--try-tizen5]" >&2
+  echo "       [--tizen-profile NAME] [--try-tizen5] [--enable-sdb-proxy]" >&2
+  echo "       [--enable-debug-shell]" >&2
+  echo "env: PANEL_PASS (panel password, prompted if unset), ROOTPROBE_TOKEN (Tizen 4 token)" >&2
   exit 2
 }
 
@@ -34,6 +46,8 @@ while [ $# -gt 0 ]; do
     --tizen) shift; TIZEN_BIN="${1:-}" ;;
     --tizen-profile) shift; TIZEN_PROFILE="${1:-}" ;;
     --try-tizen5) TRY_TIZEN5=1 ;;
+    --enable-sdb-proxy) ENABLE_PROXY=1 ;;
+    --enable-debug-shell) ENABLE_DEBUG_SHELL=1 ;;
     -h|--help) usage ;;
     -*) usage ;;
     *) TV_IP="$1" ;;
@@ -74,6 +88,49 @@ echo "==> Tizen $PLATFORM"
 
 tv_push() {
   "$SDB_BIN" -s "$SERIAL" push "$1" "$2" >/dev/null
+}
+
+gen_secret() {
+  head -c "${1:-16}" /dev/urandom | od -An -tx1 | tr -d ' \n'
+}
+
+ensure_panel_pass() {
+  local p1="" p2=""
+  if [ -z "$PANEL_PASS" ] && [ -t 0 ]; then
+    while :; do
+      read -r -s -p "==> panel password (empty = generate): " p1; echo >&2
+      if [ -z "$p1" ]; then break; fi
+      read -r -s -p "==> repeat panel password: " p2; echo >&2
+      if [ "$p1" = "$p2" ]; then PANEL_PASS="$p1"; break; fi
+      echo "passwords do not match" >&2
+    done
+  fi
+  if [ -z "$PANEL_PASS" ]; then
+    if [ ! -t 0 ] && [ -s "$PANEL_PASS_FILE" ]; then
+      PANEL_PASS="$(cat "$PANEL_PASS_FILE")"
+    else
+      PANEL_PASS="$(gen_secret 8)"
+      echo "==> generated panel password: $PANEL_PASS (saved in $PANEL_PASS_FILE)"
+    fi
+  fi
+  [ -n "$PANEL_PASS" ] || { echo "error: empty panel password" >&2; exit 1; }
+  mkdir -p "$BUILD_DIR"
+  printf '%s' "$PANEL_PASS" > "$PANEL_PASS_FILE"
+  chmod 600 "$PANEL_PASS_FILE"
+}
+
+ensure_probe_token() {
+  if [ -z "$PROBE_TOKEN" ]; then
+    if [ -s "$PROBE_TOKEN_FILE" ]; then
+      PROBE_TOKEN="$(cat "$PROBE_TOKEN_FILE")"
+    else
+      PROBE_TOKEN="$(gen_secret 16)"
+    fi
+  fi
+  [ -n "$PROBE_TOKEN" ] || { echo "error: empty root probe token" >&2; exit 1; }
+  mkdir -p "$BUILD_DIR"
+  printf '%s' "$PROBE_TOKEN" > "$PROBE_TOKEN_FILE"
+  chmod 600 "$PROBE_TOKEN_FILE"
 }
 
 ensure_geo() {
@@ -175,8 +232,10 @@ ensure_tizen_profile() {
 wait_tizen4_root() {
   local attempts="${1:-30}" i diag
   for i in $(seq 1 "$attempts"); do
-    diag="$(curl -fsS --noproxy '*' -m 3 "http://$TV_IP:18734/diag" 2>/dev/null || true)"
+    diag="$(curl -fsS --noproxy '*' -m 3 -H "X-Rootprobe-Token: $PROBE_TOKEN" \
+      "http://$TV_IP:18734/diag" 2>/dev/null || true)"
     if printf '%s\n' "$diag" | grep -q '^root=true$'; then
+      if printf '%s\n' "$diag" | grep -q '^api=2$'; then TV4_API_V2=1; else TV4_API_V2=0; fi
       printf '%s\n' "$diag" | head -n 3
       return 0
     fi
@@ -187,10 +246,18 @@ wait_tizen4_root() {
 
 tv4_exec() {
   local script="$1" resp
-  if ! resp="$(curl -fsS --noproxy '*' -m 25 -G --data-urlencode "cmd=$script" \
-      "http://$TV_IP:18734/exec" 2>&1)"; then
-    echo "error: /exec request failed: $resp" >&2
-    return 1
+  if [ "$TV4_API_V2" -eq 1 ]; then
+    if ! resp="$(curl -fsS --noproxy '*' -m 25 -H "X-Rootprobe-Token: $PROBE_TOKEN" \
+        --data-urlencode "cmd=$script" "http://$TV_IP:18734/exec" 2>&1)"; then
+      echo "error: /exec request failed: $resp" >&2
+      return 1
+    fi
+  else
+    if ! resp="$(curl -fsS --noproxy '*' -m 25 -H "X-Rootprobe-Token: $PROBE_TOKEN" \
+        -G --data-urlencode "cmd=$script" "http://$TV_IP:18734/exec" 2>&1)"; then
+      echo "error: /exec request failed: $resp" >&2
+      return 1
+    fi
   fi
   if ! printf '%s\n' "$resp" | head -n 1 | grep -q '^rc=0$'; then
     echo "error: TV command failed:" >&2
@@ -221,8 +288,16 @@ install_tizen4() {
   gzip -cn "$GEOIP" > "$GEOIP.gz"
   gzip -cn "$GEOSITE" > "$GEOSITE.gz"
 
+  ensure_panel_pass
+  ensure_probe_token
+  printf '1' > "$BUILD_DIR/.probe.debug"
+  "$SDB_BIN" -s "$SERIAL" shell "mkdir -p '$stage'" >/dev/null 2>&1 || true
+  tv_push "$PANEL_PASS_FILE" "$stage/panel.pass"
+  tv_push "$PROBE_TOKEN_FILE" "$stage/.probe.token"
+  tv_push "$BUILD_DIR/.probe.debug" "$stage/.probe.debug"
+
   # Idempotent path: a running root shell means the WGT is already in place.
-  diag="$(wait_tizen4_root 2 || true)"
+  diag="$(wait_tizen4_root 6 || true)"
   if [ -n "$diag" ]; then
     echo "==> rootprobe4 already running as root (skipping install)"
   else
@@ -278,7 +353,7 @@ install_tizen4() {
 
     if [ -z "$diag" ]; then
       echo "error: rootprobe4 service did not reach root=true" >&2
-      diag="$(curl -fsS --noproxy '*' -m 3 "http://$TV_IP:18734/diag" 2>/dev/null || true)"
+      diag="$(curl -fsS --noproxy '*' -m 3 -H "X-Rootprobe-Token: $PROBE_TOKEN" "http://$TV_IP:18734/diag" 2>/dev/null || true)"
       [ -n "$diag" ] && printf '%s\n' "$diag" >&2
       if [ "$experimental" -eq 1 ]; then
         echo "Tizen 5.x probe did not reach uid 0; see the research routes printed by --help/README." >&2
@@ -297,9 +372,17 @@ install_tizen4() {
   tv_push "$GEOSITE.gz" "$stage/geosite.dat.gz"
 
   echo "==> moving files into $APP_DIR"
-  tv4_exec "mkdir -p '$APP_DIR' '$UNIT_DIR/default.target.wants' && mv -f '$stage/samxraytv' '$APP_DIR/samxraytv' && mv -f '$stage/elfloader.js' '$APP_DIR/elfloader.js' && mv -f '$stage/geoip.dat.gz' '$APP_DIR/geoip.dat.gz' && mv -f '$stage/geosite.dat.gz' '$APP_DIR/geosite.dat.gz' && mv -f '$stage/samxray-service.js' '$APP_DIR/samxray-service.js' && mv -f '$stage/samxraytv.service' '$UNIT_DIR/samxraytv.service'"
-  tv4_exec "chmod 755 '$APP_DIR/samxraytv' && chmod 644 '$APP_DIR/elfloader.js' '$APP_DIR/samxray-service.js' '$APP_DIR/geoip.dat.gz' '$APP_DIR/geosite.dat.gz' '$UNIT_DIR/samxraytv.service' && ln -sf '$UNIT_DIR/samxraytv.service' '$UNIT_DIR/default.target.wants/samxraytv.service' && chown -R 5001:100 '$UNIT_DIR'"
+  tv4_exec "mkdir -p '$APP_DIR' '$UNIT_DIR/default.target.wants' && mv -f '$stage/samxraytv' '$APP_DIR/samxraytv' && mv -f '$stage/elfloader.js' '$APP_DIR/elfloader.js' && mv -f '$stage/geoip.dat.gz' '$APP_DIR/geoip.dat.gz' && mv -f '$stage/geosite.dat.gz' '$APP_DIR/geosite.dat.gz' && mv -f '$stage/samxray-service.js' '$APP_DIR/samxray-service.js' && mv -f '$stage/samxraytv.service' '$UNIT_DIR/samxraytv.service' && mv -f '$stage/panel.pass' '$APP_DIR/panel.pass' && mv -f '$stage/.probe.token' '$APP_DIR/probe.token'"
+  tv4_exec "chmod 755 '$APP_DIR/samxraytv' && chmod 600 '$APP_DIR/panel.pass' '$APP_DIR/probe.token' && chmod 644 '$APP_DIR/elfloader.js' '$APP_DIR/samxray-service.js' '$APP_DIR/geoip.dat.gz' '$APP_DIR/geosite.dat.gz' '$UNIT_DIR/samxraytv.service' && ln -sf '$UNIT_DIR/samxraytv.service' '$UNIT_DIR/default.target.wants/samxraytv.service' && chown -R 5001:100 '$UNIT_DIR'"
   tv4_exec "export XDG_RUNTIME_DIR=/run/user/5001 DBUS_SESSION_BUS_ADDRESS='kernel:path=/sys/fs/kdbus/5001-user/bus'; systemctl --user daemon-reload >/dev/null 2>&1 || true"
+  # Restart the app so the freshly pushed binary (with /healthz and panel auth)
+  # runs. A legacy service.js still polls /api/status, so on upgrade leave the
+  # old app in place until the TV reboots into the new service.
+  if [ "$TV4_API_V2" -eq 1 ]; then
+    tv4_exec "test -f '$APP_DIR/app.pid' && kill \$(cat '$APP_DIR/app.pid') 2>/dev/null || true"
+  else
+    echo "    legacy rootprobe service detected: reboot the TV to load the hardened service.js"
+  fi
 
   echo "==> cold-boot unit installed: $UNIT_DIR/samxraytv.service"
 
@@ -307,7 +390,7 @@ install_tizen4() {
   ok=0
   for i in $(seq 1 45); do
     sleep 2
-    if curl -fsS --noproxy '*' -m 4 "http://$TV_IP:18080/api/status" >/dev/null 2>&1; then
+    if curl -fsS --noproxy '*' -m 4 "http://$TV_IP:18080/healthz" >/dev/null 2>&1; then
       ok=1
       break
     fi
@@ -316,12 +399,18 @@ install_tizen4() {
     echo "panel did not answer; check /tmp/rootprobe-service.log, $APP_DIR/daemon.out and $APP_DIR/app.log on the TV" >&2
     exit 1
   fi
-  curl -fsS --noproxy '*' -m 4 "http://$TV_IP:18080/api/status"
-  echo
-  echo "==> installed. open http://$TV_IP:18080 to load a subscription URL."
+  if [ "$ENABLE_DEBUG_SHELL" = "1" ]; then
+    tv4_exec "printf '1' > '$APP_DIR/probe.debug' && chmod 600 '$APP_DIR/probe.debug' && rm -f '$stage/.probe.debug' '$stage/.probe.token'"
+    echo "    root console :18734 stays enabled (token in $PROBE_TOKEN_FILE)"
+  else
+    tv4_exec "rm -f '$APP_DIR/probe.debug' '$stage/.probe.debug' '$stage/.probe.token'"
+  fi
+  echo "==> panel OK"
+  echo "==> installed. open http://$TV_IP:18080 and sign in with the panel password."
 }
 
 install_tizen6() {
+  ensure_panel_pass
   if [ "$SKIP_BUILD" -eq 0 ]; then
     bash "$ROOT/scripts/build.sh"
   fi
@@ -353,10 +442,15 @@ install_tizen6() {
   echo "==> pushing runtime files"
   for f in samxraytv goloader.dll goloader.runtimeconfig.json \
            samxraytv-boot.dll samxraytv-boot.runtimeconfig.json \
-           samxraytv-proxy.dll samxraytv-proxy.runtimeconfig.json \
            ads_hosts watchdog.sh; do
     tv_push "$BUILD_DIR/tv/$f" "$APP_DIR/$f"
   done
+  if [ "$ENABLE_PROXY" -eq 1 ]; then
+    for f in samxraytv-proxy.dll samxraytv-proxy.runtimeconfig.json; do
+      tv_push "$BUILD_DIR/tv/$f" "$APP_DIR/$f"
+    done
+  fi
+  tv_push "$PANEL_PASS_FILE" "$APP_DIR/panel.pass"
 
   for f in private.pem pkg.tar.gz pkg.tar.gz.signature public.pem passwd \
            SamsungTvArchiveRoot.dll SamsungTvArchiveRoot.runtimeconfig.json sdb_launch.sh; do
@@ -383,7 +477,10 @@ ExecStart=/usr/bin/dotnet $APP_DIR/samxraytv-boot.dll $TV_IP
 [Install]
 WantedBy=default.target
 EOF
-  cat > "$BUILD_DIR/samxraytv-proxy.service" <<EOF
+  tv_push "$BUILD_DIR/samxraytv-boot.service" "$UNIT_DIR/samxraytv-boot.service"
+  tv_sh "chmod 755 '$APP_DIR/samxraytv' '$APP_DIR/watchdog.sh' '$APP_DIR/aroot/sdb_launch.sh' && chmod 600 '$APP_DIR/panel.pass' && chmod 644 '$UNIT_DIR/samxraytv-boot.service' && ln -sf '$UNIT_DIR/samxraytv-boot.service' '$UNIT_DIR/default.target.wants/samxraytv-boot.service'"
+  if [ "$ENABLE_PROXY" -eq 1 ]; then
+    cat > "$BUILD_DIR/samxraytv-proxy.service" <<EOF
 [Unit]
 Description=SamXrayTV SDB proxy 26102 to 26101
 After=samxraytv-boot.service
@@ -397,10 +494,9 @@ RestartSec=1
 [Install]
 WantedBy=default.target
 EOF
-  tv_push "$BUILD_DIR/samxraytv-boot.service" "$UNIT_DIR/samxraytv-boot.service"
-  tv_push "$BUILD_DIR/samxraytv-proxy.service" "$UNIT_DIR/samxraytv-proxy.service"
-
-  tv_sh "chmod 755 '$APP_DIR/samxraytv' '$APP_DIR/watchdog.sh' '$APP_DIR/aroot/sdb_launch.sh' && chmod 644 '$UNIT_DIR/samxraytv-boot.service' '$UNIT_DIR/samxraytv-proxy.service' && ln -sf '$UNIT_DIR/samxraytv-boot.service' '$UNIT_DIR/default.target.wants/samxraytv-boot.service' && ln -sf '$UNIT_DIR/samxraytv-proxy.service' '$UNIT_DIR/default.target.wants/samxraytv-proxy.service'"
+    tv_push "$BUILD_DIR/samxraytv-proxy.service" "$UNIT_DIR/samxraytv-proxy.service"
+    tv_sh "chmod 644 '$UNIT_DIR/samxraytv-proxy.service' && ln -sf '$UNIT_DIR/samxraytv-proxy.service' '$UNIT_DIR/default.target.wants/samxraytv-proxy.service'"
+  fi
 
   echo "==> starting root hook (archive-root package)"
   tv_sh ". '$APP_DIR/aroot/sdb_launch.sh'"
@@ -409,7 +505,7 @@ EOF
   local ok=0
   for _ in $(seq 1 30); do
     sleep 2
-    if curl -fsS --noproxy '*' -m 4 "http://$TV_IP:18080/api/status" >/dev/null 2>&1; then
+    if curl -fsS --noproxy '*' -m 4 "http://$TV_IP:18080/healthz" >/dev/null 2>&1; then
       ok=1
       break
     fi
@@ -418,9 +514,24 @@ EOF
     echo "panel did not answer; check $APP_DIR/rootboot.log, watchdog.log, app.log on the TV" >&2
     exit 1
   fi
-  curl -fsS --noproxy '*' -m 4 "http://$TV_IP:18080/api/status"
-  echo
-  echo "==> installed. open http://$TV_IP:18080 to load a subscription URL."
+
+  if [ "$ENABLE_PROXY" -ne 1 ]; then
+    local cleanup
+    cleanup="$(cat <<'EOF'
+rm -f '/opt/usr/home/owner/.config/systemd/user/samxraytv-proxy.service' '/opt/usr/home/owner/.config/systemd/user/default.target.wants/samxraytv-proxy.service'
+for p in /proc/[0-9]*; do
+  [ -d "$p" ] || continue
+  c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+  case "$c" in
+    *samxraytv-proxy.dll*) kill "${p#/proc/}" 2>/dev/null || true ;;
+  esac
+done
+EOF
+)"
+    tv_sh "$cleanup"
+  fi
+  echo "==> panel OK"
+  echo "==> installed. open http://$TV_IP:18080 and sign in with the panel password."
 }
 
 case "$PLATFORM_MAJOR" in

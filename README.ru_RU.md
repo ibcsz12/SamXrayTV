@@ -53,7 +53,7 @@ Root-доступ получается одним из двух маршруто
   - `6.0+` → SDB-инъекция + dotnet `goloader`.
 - **Прозрачный перехват трафика** — NAT-цепочки `SAMXRAYTV` / `SAMXRAYTV_F` перенаправляют трафик ТВ на локальные порты xray; приватные сети, IP серверов подписки и `1.1.1.1` исключены, рекламные хосты блокируются. RU-direct правила не используются: `direct` для перехваченного трафика зацикливает `direct → iptables REDIRECT → redirect-in` и исчерпывает файловые дескрипторы.
 - **Блокировка рекламы** — файл `ads_hosts` bind-монтируется поверх `/etc/hosts` в mount-namespace init-процесса.
-- **Веб-панель управления** — адаптивный интерфейс на `:18080`: список серверов, переключатель VPN, проверка IP, тест задержки и живой лог.
+- **Веб-панель управления** — адаптивный интерфейс на `:18080`: стильная страница входа `/auth` (без браузерного Basic-попапа), HttpOnly-кука сессии, список серверов, переключатель VPN, проверка IP, тест задержки, живой лог и кнопка выхода.
 - **Переживает перезагрузки** — пользовательские systemd-юниты поднимают root-сервис на обоих маршрутах (WGT-сервис на Tizen 4.x, boot-хук на Tizen 6.0+).
 - **Самовосстановление** — root-watchdog каждые 6 секунд проверяет панель, перезапускает упавшее/зависшее приложение, ограничивает логи 5 МиБ и настраивает Go под низкую память ТВ (`GOMEMLIMIT=450MiB`, `GODEBUG=asyncpreemptoff=1`).
 - **Никаких захардкоженных секретов** — все IP, ссылки подписок, ключи и пути настраиваются или генерируются локально при сборке.
@@ -64,7 +64,7 @@ Root-доступ получается одним из двух маршруто
 |-------|--------------|------------|
 | 4.x | WGT-сервис `rootprobe4` → патч `getuid` в `libc` в памяти → скан `/dev/sdp_mem` → `elfloader.js` маппит Go-ELF по `0xb7001000` | `samxraytv.service` (user unit) |
 | 5.x | Универсального публичного root нет; только исследовательские маршруты | — |
-| 6.0+ | SDB-инъекция имени пакета → `SamsungTvArchiveRoot.dll` → подписанный `pkg.tar.gz` → `goloader.dll` | `samxraytv-boot.service` + `samxraytv-proxy.service` |
+| 6.0+ | SDB-инъекция имени пакета → `SamsungTvArchiveRoot.dll` → подписанный `pkg.tar.gz` → `goloader.dll` | `samxraytv-boot.service` (опционально `samxraytv-proxy.service` для LAN SDB `:26102`) |
 
 ### Маршрут Tizen 4.x
 
@@ -74,7 +74,7 @@ Root-доступ получается одним из двух маршруто
        └─ samxraytv.service
             └─ /usr/bin/node -e "eval(fs.readFileSync('.../samxray-service.js'))"
                  ├─ node -e sandbox probe → скан /dev/sdp_mem → uid 0 (патч getuid в libc)
-                 ├─ HTTP :18734  /diag /read /write /exec (root-шелл для установки/ремонта)
+                 ├─ HTTP :18734  /diag /read /write /exec (токен-защита, только debug)
                  ├─ запускает samxraytv через elfloader.js (uid 0, маппинг 0xb7001000)
                  └─ HTTP :18080  веб-панель + API
                       └─ xray-core + iptables NAT/FILTER SAMXRAYTV / SAMXRAYTV_F
@@ -84,7 +84,7 @@ Root-доступ получается одним из двух маршруто
 2. **Эскалация** — `service.js` пишет маленький дочерний скрипт в `/dev/sdp_mem`, находит `libc-2.24.so` / `getuid` и патчит его syscall-стаб в памяти, после чего процесс становится uid 0. Затем сервис загружает Go-бинарник через `elfloader.js` — чистый JS ELF-загрузчик, который маппит статический ARM-бинарь по `0xb7001000`.
 3. **Холодная загрузка** — атрибут Tizen `on-boot="true"` на 4.0 ненадёжен, поэтому установщик пишет `/opt/usr/home/owner/.config/systemd/user/samxraytv.service`. Юнит запускает сервис через `node -e "eval(require('fs').readFileSync(...))"` (UEP режет `node <неподписанный-файл>`, но пропускает inline eval), а `Restart=always` держит его живым. `systemd --user` уже работает с `HOME=/opt/usr/home/owner` и `XDG_RUNTIME_DIR=/run/user/5001`.
 4. **Geo-данные** — `geoip.dat.gz` / `geosite.dat.gz` распаковываются в `/tmp/samxray-geo` и симлинкуются в каталог приложения (`ensureGeo()`).
-5. **Рантайм** — сервис также держит `:18080`, ждёт `/api/status` панели, перезапускает приложение при падении и отдаёт `/diag`, `/read?path=`, `/write?path=` и `/exec?cmd=` на `:18734` для установки/ремонта.
+5. **Рантайм** — сервис также держит `:18080`, ждёт `/healthz` панели, перезапускает приложение при падении и отдаёт защищённые токеном `/diag`, `/read?path=`, `/write?path=` и `/exec?cmd=` на `:18734` только пока включён `probe.debug` / `ROOTPROBE_DEBUG_SHELL=1` (после обычной установки консоль закрыта).
 
 ### Маршрут Tizen 6.0+
 
@@ -107,7 +107,7 @@ Root-доступ получается одним из двух маршруто
 2. **Root-бутстрап** — команда сорсит `aroot/sdb_launch.sh`, который раскладывает `SamsungTvArchiveRoot.dll` (публичный payload из открытого проекта `samsung-tv-root`) и запускает его. Payload просит `sdbd-tarlauncher` выполнить подписанный `pkg.tar.gz` от root. Подпись проверяется локальным `public.pem`, сгенерированным при сборке.
 3. **Root-запуск** — `launch.sh` монтирует `ads_hosts`, убивает старые экземпляры и запускает watchdog. Watchdog запускает `samxraytv` через `goloader.dll` — маленький ARMv7 ELF-трамплин, который маппит Go-бинарник по `0xb7000000` и прыгает на его entry point.
 4. **VPN** — `samxraytv` читает `state.json` / `meta.json`, собирает конфиг xray из выбранного сервера подписки, запускает встроенный xray и ставит правила `iptables`. При отключении VPN цепочки аккуратно снимаются.
-5. **SDB-прокси** — `samxraytv-proxy.dll` (user unit) публикует локальный SDB-порт ТВ в LAN на `:26102`, чтобы можно было подключиться `sdb` в любой момент.
+5. **SDB-прокси (опционально)** — только с `--enable-sdb-proxy` / `-EnableSdbProxy` установщик добавляет `samxraytv-proxy.service`, который публикует локальный SDB-порт ТВ `26101` в LAN на `:26102`. Без флага юнит прокси не ставится, а устаревший удаляется.
 
 ## 📋 Требования
 
@@ -162,6 +162,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
 
 В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, исходники Tizen 4.0 WGT (`tizen4/`), root-скрипты и оба установщика (`install.sh`, `install.ps1`). При первом запуске установщик генерирует личный сертификат/ключ в `build/keys/`, подписывает payload'ы и заливает всё по SDB.
 
+При каждой установке установщик задаёт пароль веб-панели: спрашивает скрытым вводом (пустой ввод = сгенерировать) или берёт `PANEL_PASS` из окружения. Пароль хранится локально в `build/panel.pass` (chmod 600) и на ТВ в `APP_DIR/panel.pass`. Для Tizen 4.x генерируется 32-hex токен root-зонда в `build/probe.token` (или задайте `ROOTPROBE_TOKEN`). Опциональные флаги: `--enable-sdb-proxy` / `-EnableSdbProxy` ставит LAN SDB-прокси на `:26102` (по умолчанию выключен); `--enable-debug-shell` / `-EnableDebugShell` (или `ROOTPROBE_DEBUG_SHELL=1`) оставляет root-консоль Tizen 4.x `:18734` слушающей после установки (по умолчанию закрыта; токен всё равно требуется).
+
 Особенности `install.ps1`:
 - Генерация ключа RSA-2048 и подпись SHA-256 PKCS#1 — через встроенный `[System.Security.Cryptography.RSA]` (`.NET`): `private.pem` в PKCS#1, `public.pem` в SubjectPublicKeyInfo PEM — побайтово совместимо с `scripts/sign.sh` / OpenSSL.
 - Поиск `sdb.exe`: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → стандартный путь Tizen Studio `C:\tizen-studio\tools\sdb.exe`.
@@ -195,6 +197,9 @@ export SDB=/path/to/sdb
 ./scripts/install.sh <TV_IP> --tizen ./tizen       # указать Tizen CLI (маршрут Tizen 4.x)
 ./scripts/install.sh <TV_IP> --tizen-profile NAME  # security-профиль Tizen (по умолчанию samxraytv)
 ./scripts/install.sh <TV_IP> --try-tizen5          # Tizen 5.x: запустить 4.x-пробу для диагностики
+./scripts/install.sh <TV_IP> --enable-sdb-proxy    # Tizen 6.0+: поставить LAN SDB-прокси :26102 (по умолчанию выкл.)
+./scripts/install.sh <TV_IP> --enable-debug-shell  # Tizen 4.x: оставить root-консоль :18734 (нужен токен)
+PANEL_PASS='choose-a-strong-pass' ./scripts/install.sh <TV_IP>
 OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
 ```
 
@@ -207,21 +212,24 @@ OUT_DIR=/tmp/samxray ./scripts/install.sh 192.168.1.50
    - скачивает `geoip.dat` / `geosite.dat`, если их нет, и жмёт gzip;
    - создаёт локальный сертификат автора Tizen и security-профиль, если их нет, пакует `rootprobe4.wgt`;
    - ставит WGT (или запускает уже установленный `rootprobe4.Service` при конфликте подписи `118012`);
-   - ждёт uid 0 на `:18734`, заливает `samxraytv`, `elfloader.js`, `samxray-service.js`, `samxraytv.service` и geo `.gz`;
+   - кладёт bootstrap `panel.pass`, `.probe.token` и `.probe.debug` в `sdk_tools`, ждёт uid 0 на `:18734` (авторизация через `X-Rootprobe-Token`), заливает `samxraytv`, `elfloader.js`, `samxray-service.js`, `samxraytv.service` и geo `.gz`;
+   - переносит `panel.pass` и `probe.token` в `APP_DIR` (chmod 600), удаляет staging-файлы и, если не задан `--enable-debug-shell`/`ROOTPROBE_DEBUG_SHELL=1`, закрывает root-консоль, удаляя `probe.debug`;
    - пишет `/opt/usr/home/owner/.config/systemd/user/samxraytv.service`, линкует в `default.target.wants`, делает `chown 5001:100`, запускает `systemctl --user daemon-reload`;
-   - ждёт `http://<TV_IP>:18080/api/status`.
+   - ждёт `http://<TV_IP>:18080/healthz`.
 4. Для **Tizen 6.0+**:
    - запускает `scripts/build.sh`, если не указан `--skip-build` (Go ARM + четыре C#-проекта + `pkg.tar.gz`);
    - запускает `scripts/sign.sh` (генерирует `build/keys/private.pem`, если его нет, подписывает `pkg.tar.gz`);
-   - заливает рантайм-файлы, `aroot/*`, geo-данные и systemd-юниты `samxraytv-boot.service` / `samxraytv-proxy.service`;
+   - заливает рантайм-файлы, `panel.pass`, `aroot/*`, geo-данные и systemd-юнит `samxraytv-boot.service`; юнит SDB-прокси `samxraytv-proxy.service` ставится только с `--enable-sdb-proxy` (иначе устаревший юнит/процесс прокси удаляется);
    - дёргает `sdb_launch.sh` через SDB-инъекцию: `archive-root` выполняет `launch.sh` от root;
-   - ждёт `http://<TV_IP>:18080/api/status`.
+   - ждёт `http://<TV_IP>:18080/healthz`.
 
 Затем откройте панель в браузере:
 
 ```
 http://<TV_IP>:18080
 ```
+
+Браузер перенаправит на стильную страницу входа `/auth`. Введите пароль панели из `build/panel.pass` (или сгенерированный при установке). Успешный вход ставит HttpOnly-куку `samxray_auth` с SameSite=Lax на 1 год и возвращает на запрошенную страницу. Браузерный Basic-попап не показывается; `curl` по-прежнему может слать HTTP Basic Auth (логин любой, например `admin`) или использовать куку, а кнопка **«Выйти»** в шапке панели вызывает `POST /auth/logout`.
 
 Вставьте ссылку VLESS-подписки, нажмите **«Загрузить подписку»**, выберите сервер (или оставьте «Авто») и включите VPN. Кнопка проверки IP покажет текущий адрес выхода. Сохранённые подписки остаются в карточке **«Сохранённые подписки»**: **Подключить/Обновить** переключает или обновляет подписку, **Удалить** удаляет её (с подтверждением).
 
@@ -277,19 +285,41 @@ cd client && go test ./...
 
 Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `build/tizen4`, `tizen4`, `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключи и сертификаты генерируются локально на машине пользователя и никуда не уходят.
 
+## 🔒 Безопасность
+
+SamXrayTV может открывать на ТВ три TCP-порта. Держите все в LAN — не пробрасывайте наружу и не выставляйте через reverse proxy без собственного TLS/auth.
+
+| Порт | Интерфейс | Что это | Защита |
+|------|-----------|---------|--------|
+| `18080` | `0.0.0.0` | Веб-панель + JSON API | Форма входа `/auth` + HttpOnly-кука `samxray_auth` (1 год, SameSite=Lax); неавторизованные запросы страниц получают `303` на `/auth?next=...` (без Basic-попапа), `/api/*` возвращает `401` JSON; HTTP Basic Auth принимается как тихий fallback для скриптов; `/healthz` открыт и не несёт состояния |
+| `18734` | `0.0.0.0` (только Tizen 4.x и только пока задан `probe.debug` или `ROOTPROBE_DEBUG_SHELL=1`) | Root-консоль `/diag`, `/read`, `/write`, `/exec` | Заголовок `X-Rootprobe-Token` (32-hex `probe.token`, chmod 600), сравнение через SHA-256 constant-time; неверный/отсутствующий токен → `403`; `/write` и `/exec` только POST |
+| `26102` | `0.0.0.0` (только Tizen 6.0+, по умолчанию выключен) | LAN SDB-прокси → `127.0.0.1:26101` | SDB сам по себе; ставится только с `--enable-sdb-proxy` / `-EnableSdbProxy` |
+
+- **Пароль панели** — задаётся при установке (`PANEL_PASS` или скрытый интерактивный ввод; пустой ввод генерирует случайный и печатает его один раз). Хранится в `build/panel.pass` локально и в `APP_DIR/panel.pass` на ТВ (chmod 600). Приложение читает его на каждый запрос, поэтому смена файла ротирует пароль и инвалидирует все выданные куки. Если `panel.pass` отсутствует или пуст — панель закрыта (`401` на API, `503` при отправке формы входа).
+- **Поток входа** — `GET /auth` показывает самодостаточную тёмную страницу входа (адаптивная, под телефон). `POST /auth` сравнивает пароль в постоянном времени, ставит `samxray_auth` (HttpOnly, `SameSite=Lax`, `Max-Age=1 год`, path `/`) и отдаёт `303` на проверенный same-origin `next`; неверный пароль возвращает `401` с формой и сообщением об ошибке. Значение куки — HMAC-SHA256 по текущему паролю с ключом из случайного 32-байтного секрета `panel.session` (создаётся при первом использовании, chmod 600), поэтому смена пароля или удаление `panel.session` разлогинивает все браузеры. `POST /auth/logout` очищает куку и возвращает на `/auth`.
+- **Root-консоль Tizen 4.x** — слушатель `:18734` после установки закрыт. Установщик открывает его только временно на время деплоя (пишет `probe.debug`) и в конце удаляет `probe.debug`; `--enable-debug-shell` (или `ROOTPROBE_DEBUG_SHELL=1`) оставляет порт открытым. Токен один раз генерируется в `build/probe.token` (или `ROOTPROBE_TOKEN`) и ставится как `APP_DIR/probe.token` (chmod 600); `/diag` сообщает `api=2` и `auth=token`.
+- **SDB-прокси Tizen 6.0+** — `:26102` даёт любому в LAN неавторизованный SDB-доступ (root-шелл), поэтому юнит прокси не ставится без `--enable-sdb-proxy`. Повторный запуск установщика без флага удаляет юнит и останавливает прокси.
+- **Health-эндпоинт** — `/healthz` (`{"ok":true}`) — единственный маршрут без авторизации; используйте его для watchdog-проверок, а не `/api/status`.
+
 ## 🖥 Использование
 
 ### Веб-панель
 
-Откройте `http://<TV_IP>:18080`. На странице: название подписки, срок действия, счётчики трафика, объявление, список серверов с задержкой/типом, переключатель VPN, кнопка проверки IP и живой лог.
+Откройте `http://<TV_IP>:18080`. Панель перенаправит на `/auth`; введите пароль из `build/panel.pass` и вернётесь на панель. На странице: название подписки, срок действия, счётчики трафика, объявление, список серверов с задержкой/типом, переключатель VPN, кнопка проверки IP, живой лог и кнопка **«Выйти»** в шапке.
 
 ### HTTP API
 
-Панель общается с JSON API на том же порту. Все ответы — JSON; POST-эндпоинты ждут `Content-Type: application/json`.
+Панель общается с JSON API на том же порту. Все ответы API — JSON; POST-эндпоинты API ждут `Content-Type: application/json` (форма `/auth` использует `application/x-www-form-urlencoded`).
+
+Все маршруты, кроме `/auth`, `/auth/logout` и `/healthz`, требуют авторизации: кука `samxray_auth` или HTTP Basic Auth (`-u admin:<пароль>`, логин игнорируется). Неавторизованные запросы страниц получают `303` на `/auth?next=...`; неавторизованные запросы `/api/*` получают `401` JSON без заголовка `WWW-Authenticate`.
 
 | Метод | Эндпоинт      | Тело                              | Описание                                             |
 |-------|---------------|-----------------------------------|------------------------------------------------------|
-| GET   | `/`           | —                                 | HTML веб-панели                                      |
+| GET   | `/`           | —                                 | HTML веб-панели (`303` на `/auth` без сессии)        |
+| GET   | `/auth`       | —                                 | Стильная страница входа (`303` на `next`, если уже вошли) |
+| POST  | `/auth`       | `password=...&next=/`             | Ставит куку `samxray_auth` и редиректит на безопасный same-origin `next`; неверный пароль → `401`, нет `panel.pass` → `503` |
+| POST  | `/auth/logout`| —                                 | Очищает куку и редиректит на `/auth`                 |
+| GET   | `/healthz`    | —                                 | `{"ok":true}`, health-проверка без авторизации       |
 | GET   | `/api/status` | —                                 | `enabled`, `running`, `selected`, мета подписки, серверы, сохранённые `subs`, `lastError` |
 | POST  | `/api/sub`    | `{"url":"https://..."}`           | Загрузка/обновление подписки (plain, Base64, gzip) и запись в `subs` |
 | POST  | `/api/sub/delete` | `{"url":"https://..."}`       | Удалить сохранённую подписку; активная останавливает VPN и чистит кэш конфига |
@@ -301,35 +331,49 @@ cd client && go test ./...
 Примеры:
 
 ```bash
-curl -s http://<TV_IP>:18080/api/status | jq
-curl -s -X POST http://<TV_IP>:18080/api/sub \
+PANEL_PASS=$(cat build/panel.pass)
+TV=192.168.0.100
+
+# Вход как в браузере: сохранить куку и пройти редирект
+curl -s --noproxy '*' -c /tmp/samxray.cookies -X POST \
+  --data-urlencode "password=$PANEL_PASS" --data-urlencode 'next=/' \
+  "http://$TV:18080/auth"
+curl -s --noproxy '*' -b /tmp/samxray.cookies "http://$TV:18080/api/status" | jq
+
+# curl / скрипты: тихий HTTP Basic Auth (логин любой)
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" "http://$TV:18080/api/status" | jq
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/sub" \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://example.com/subscription"}'
-curl -s -X POST http://<TV_IP>:18080/api/sub/delete \
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/sub/delete" \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://example.com/subscription"}'
-curl -s -X POST http://<TV_IP>:18080/api/select -d '{"selected":0}'
-curl -s -X POST http://<TV_IP>:18080/api/toggle -d '{"enabled":true}'
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/select" \
+  -H 'Content-Type: application/json' -d '{"selected":0}'
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/toggle" \
+  -H 'Content-Type: application/json' -d '{"enabled":true}'
 ```
 
 Если на рабочей машине настроен HTTP-прокси, для локальных адресов добавляйте к `curl` `--noproxy '*'`.
 
 ### Root-сервис Tizen 4.x (`:18734`)
 
-На Tizen 4.x фоновый сервис — это ещё и небольшой root HTTP-эндпоинт, слушающий LAN (защищён только тем, что вы в локальной сети):
+На Tizen 4.x фоновый сервис — это ещё и небольшой root HTTP-эндпоинт, слушающий LAN. После обычной установки он выключен и слушает только пока задан `probe.debug` или `ROOTPROBE_DEBUG_SHELL=1`. Каждый запрос обязан нести заголовок `X-Rootprobe-Token`, совпадающий с `build/probe.token` (на ТВ лежит как `APP_DIR/probe.token`); без токена или с неверным токеном — `403`, неавторизованного `/diag` нет.
 
 | Эндпоинт | Описание |
 |----------|----------|
-| `GET /diag` | Диагностика сервиса: `uid`, `gid`, `root=true`, `node`, `cwd`, `uptime`, `label`, pid/порт приложения |
-| `GET /read?path=<abs>` | Прочитать файл с ТВ |
-| `GET /write?path=<abs>&data=<text>` | Записать текстовый файл на ТВ |
-| `GET /exec?cmd=<shell>` | Выполнить команду от root через `/bin/sh -c` (таймаут 15 с, лимит вывода 1 МиБ) |
+| `GET /diag` | Диагностика сервиса: `uid`, `gid`, `root=true`, `api=2`, `auth=token`, `node`, `cwd`, `uptime`, `label`, pid/порт приложения |
+| `GET` или `POST /read?path=<abs>` | Прочитать файл с ТВ |
+| `POST /write` | Записать текстовый файл: `path=<abs>&data=<text>` (query string или тело формы) |
+| `POST /exec` | Выполнить команду от root через `/bin/sh -c`: `cmd=<shell>` (таймаут 15 с, лимит вывода 1 МиБ) |
 
 Примеры:
 
 ```bash
-curl --noproxy '*' http://<TV_IP>:18734/diag
-curl --noproxy '*' -G --data-urlencode 'cmd=df -h /opt' http://<TV_IP>:18734/exec
+TOKEN=$(cat build/probe.token)
+curl --noproxy '*' -H "X-Rootprobe-Token: $TOKEN" http://<TV_IP>:18734/diag
+curl --noproxy '*' -H "X-Rootprobe-Token: $TOKEN" \
+  -X POST --data-urlencode 'cmd=df -h /opt' http://<TV_IP>:18734/exec
 ```
 
 ### Файлы на ТВ
@@ -350,12 +394,17 @@ curl --noproxy '*' -G --data-urlencode 'cmd=df -h /opt' http://<TV_IP>:18734/exe
 | `aroot/`             | `pkg.tar.gz`, подпись, `public.pem`, payload DLL, `sdb_launch.sh`  |
 | `geoip.dat.gz`, `geosite.dat.gz` | Tizen 4.x сжатые geo-данные, распаковываются в `/tmp/samxray-geo` |
 | `geoip.dat`, `geosite.dat` | Tizen 6.0+ geo-базы для правил маршрутизации xray           |
+| `panel.pass`         | Пароль веб-панели, читается при каждой проверке авторизации (chmod 600) |
+| `panel.session`      | Случайный HMAC-секрет для кук `samxray_auth`, создаётся при первом входе (chmod 600) |
+| `probe.token`        | Секрет `X-Rootprobe-Token` для Tizen 4.x (chmod 600)               |
+| `probe.debug`        | Флаг отладки Tizen 4.x; пока файл есть, слушает `:18734`           |
 | `state.json`         | `enabled`, `selected`, `subURL`, список `subs[]` (url/title/updatedAt/servers) |
 | `meta.json`          | Кэш метаданных подписки и разобранных серверов                     |
 | `config.json`        | Сгенерированный конфиг xray                                        |
 | `xray.log`           | Лог ошибок xray (уровень `warning`; `access: none`)                |
-| `app.log`, `daemon.out`, `watchdog.log`, `rootboot.log` | Логи приложения, загрузчика, watchdog и root-запуска |
+| `app.log`, `daemon.out`, `watchdog.log`, `rootboot.log`, `boot.log` | Логи приложения, загрузчика, watchdog и root/boot-хука |
 | `app.pid`            | PID приложения Tizen 4.x, пишется сервисом                        |
+| `watchdog.pid`       | PID root-watchdog на Tizen 6.0+                                    |
 
 ### Пользовательские systemd-юниты
 
@@ -364,19 +413,20 @@ curl --noproxy '*' -G --data-urlencode 'cmd=df -h /opt' http://<TV_IP>:18734/exe
   [Service]
   ExecStart=/usr/bin/node -e "eval(require('fs').readFileSync('/opt/usr/home/owner/share/samxraytv/samxray-service.js','utf8'))"
   ```
-- **Tizen 6.0+** — `samxraytv-boot.service` (oneshot на `basic.target`; запускает `samxraytv-boot.dll <TV_IP>`, который инжектит команду archive-root в локальный SDB-демон) и `samxraytv-proxy.service` (TCP-прокси с автоперезапуском, публикующий SDB `26101` на `:26102` для доступа из LAN).
+- **Tizen 6.0+** — `samxraytv-boot.service` (oneshot на `basic.target`; запускает `samxraytv-boot.dll <TV_IP>`, который инжектит команду archive-root в локальный SDB-демон) и опциональный `samxraytv-proxy.service` (TCP-прокси с автоперезапуском, публикующий SDB `26101` на `:26102` для доступа из LAN; ставится только с `--enable-sdb-proxy` / `-EnableSdbProxy`).
 
 Ручное управление из SDB-shell:
 
 ```bash
 systemctl --user status samxraytv.service                     # Tizen 4.x
-systemctl --user status samxraytv-boot.service samxraytv-proxy.service   # Tizen 6.0+
+systemctl --user status samxraytv-boot.service                # Tizen 6.0+
+systemctl --user status samxraytv-proxy.service               # Tizen 6.0+, только если включён
 systemctl --user restart samxraytv.service
 ```
 
 ### Watchdog и устойчивость
 
-- Каждые 6 секунд проверяет `http://127.0.0.1:18080/api/status` с таймаутом 4 секунды.
+- Каждые 6 секунд проверяет `http://127.0.0.1:18080/healthz` с таймаутом 4 секунды (health-эндпоинт без авторизации, поэтому супервизору не нужен пароль панели).
 - Перезапускает приложение, если процесс пропал или панель не отвечает (пауза 10 секунд).
 - Перед стартом нового экземпляра убивает лишние процессы загрузчика (по `/proc/<pid>/cmdline`).
 - Обрезает `xray.log` и `daemon.out` при размере больше 5 МиБ.
@@ -419,10 +469,22 @@ SamXrayTV отправляет обычный User-Agent `v2rayN/7.0` без `X-
 </details>
 
 <details>
+<summary><b>Как войти и как сменить пароль панели?</b></summary>
+
+Откройте `http://<TV_IP>:18080` в браузере: панель перенаправит на `/auth`, где нужно ввести пароль. Он хранится локально в `build/panel.pass` и на ТВ в `APP_DIR/panel.pass` (chmod 600). Для ротации перезапишите `APP_DIR/panel.pass` на ТВ (или перезапустите установщик с новым `PANEL_PASS`); работающее приложение перечитывает файл при каждом запросе, поэтому все старые куки перестают действовать сразу. Удаление `APP_DIR/panel.session` дополнительно инвалидирует все куки без смены пароля. Если `panel.pass` отсутствует или пуст, панель остаётся закрытой (`401` на API, `503` при отправке формы входа). `curl`-скрипты могут продолжать использовать HTTP Basic Auth: `curl -u "admin:$(cat build/panel.pass)" http://<TV_IP>:18080/api/status`.
+</details>
+
+<details>
+<summary><b>Почему <code>curl</code> получает <code>401</code>, а браузер показывает страницу входа?</b></summary>
+
+Неавторизованные запросы страниц перенаправляются с `303` на `/auth` (без заголовка `WWW-Authenticate`, поэтому нет Basic-попапа), а `/api/*` возвращает `401` JSON. И кука сессии, и HTTP Basic Auth принимаются везде; для скриптов используйте `-u "admin:$PANEL_PASS"` или подставляйте куку `samxray_auth`.
+</details>
+
+<details>
 <summary><b>Всё ли вернётся после перезагрузки ТВ?</b></summary>
 
 Да.
-- Tizen 6.0+: `samxraytv-boot.service` запускается пользовательским юнитом при загрузке, инжектит команду в локальный SDB-демон, восстанавливает root через `archive-root`, монтирует рекламный hosts и стартует watchdog, который поднимает `samxraytv` с сохранённой подпиской и выбором сервера.
+- Tizen 6.0+: `samxraytv-boot.service` запускается пользовательским юнитом при загрузке, инжектит команду в локальный SDB-демон, восстанавливает root через `archive-root`, монтирует рекламный hosts и стартует watchdog, который поднимает `samxraytv` с сохранённой подпиской и выбором сервера. Проверено на `UE43AU7170UXRU`: после перезагрузки `/healthz` ответил через ~46 с, а VPN сам поднялся на сохранённых подписке и сервере.
 - Tizen 4.x: `samxraytv.service` (`systemd --user`) стартует root-сервис, который эскалируется, распаковывает geo-данные и запускает `samxraytv` через `elfloader.js`. Проверено на `UE43NU7400`: `:18734` и `:18080` поднимаются через ~18 с после холодной перезагрузки без компьютера.
 </details>
 
@@ -446,8 +508,9 @@ SamXrayTV отправляет обычный User-Agent `v2rayN/7.0` без `X-
 <summary><b>Root-сервис или панель Tizen 4.x не отвечают — что проверить?</b></summary>
 
 ```bash
-curl --noproxy '*' http://<TV_IP>:18734/diag          # root-сервис
-curl --noproxy '*' http://<TV_IP>:18080/api/status    # VPN-панель
+TOKEN=$(cat build/probe.token)
+curl --noproxy '*' -H "X-Rootprobe-Token: $TOKEN" http://<TV_IP>:18734/diag   # root-сервис Tizen 4.x
+curl --noproxy '*' http://<TV_IP>:18080/healthz                              # health VPN-панели
 ```
 
 На ТВ смотрите `/tmp/rootprobe-service.log`, `/tmp/rootprobe-escalate.log`, `/tmp/rootprobe-ready.log` и `/opt/usr/home/owner/share/samxraytv/app.log`. Запустить сервис вручную: `tizen run -p rootprobe4.Service -s <TV_IP>:26101` или `systemctl --user restart samxraytv.service`. Конфликт подписи при переустановке (`install failed[118012]`) означает, что уже стоит `rootprobe4`, собранный другим сертификатом — установщик запускает существующий сервис.
@@ -470,7 +533,7 @@ cat /opt/usr/home/owner/share/samxraytv/watchdog.log
 cat /opt/usr/home/owner/share/samxraytv/app.log
 ```
 
-Также убедитесь, что порт `18080` доступен в LAN и что `sdb connect <TV_IP>:26102` работает (юнит-прокси). Если boot-хук не сработал, запустите root-хук вручную из SDB-shell пользователя ТВ: `. /opt/usr/home/owner/share/samxraytv/aroot/sdb_launch.sh`.
+Также убедитесь, что порт `18080` доступен в LAN и, если вы включали опциональный прокси, что `sdb connect <TV_IP>:26102` работает (`samxraytv-proxy.service`). Если boot-хук не сработал, запустите root-хук вручную из SDB-shell пользователя ТВ: `. /opt/usr/home/owner/share/samxraytv/aroot/sdb_launch.sh`.
 </details>
 
 <details>
@@ -485,7 +548,7 @@ cat /opt/usr/home/owner/share/samxraytv/app.log
 - **Tizen 6.0+**: `build/keys/private.pem` генерируется `scripts/sign.sh` (Linux) или `scripts/install.ps1` (Windows) при первой установке. ТВ проверяет пакеты по парному `aroot/public.pem`.
 - **Tizen 4.x**: `build/keys/tizen4-author.p12` + `tizen4.pwd` создаются через Tizen CLI и регистрируются как security-профиль `samxraytv`; WGT подписывается этим сертификатом.
 
-Всё содержимое `build/keys/` игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключи и подписи: ваша машина генерирует их локально. Сохраните ключи, если планируете обновлять ТВ позже.
+Всё содержимое `build/keys/` игнорируется `.gitignore` вместе с `*.pem`, `*.signature`, `*.tar.gz` и `build/`. Готовый релизный архив никогда не содержит ключи и подписи: ваша машина генерирует их локально. `build/panel.pass` и `build/probe.token` тоже генерируются локально в `build/` и не коммитятся. Сохраните ключи, если планируете обновлять ТВ позже.
 </details>
 
 <details>

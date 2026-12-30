@@ -34,6 +34,8 @@ type App struct {
 	listen     string
 	noIptables bool
 	mu         sync.Mutex
+	authMu     sync.Mutex
+	authSecret []byte
 	state      State
 	meta       SubMeta
 	inst       *core.Instance

@@ -35,6 +35,10 @@ param(
 
     [switch]$TryTizen5,
 
+    [switch]$EnableSdbProxy,
+
+    [switch]$EnableDebugShell,
+
     [string]$BuildDir = ""
 )
 
@@ -54,6 +58,9 @@ $script:CurlExe = $null
 $script:TizenExe = $null
 $script:Serial = $null
 $script:LastExitCode = 0
+$script:PanelPass = ""
+$script:ProbeToken = ""
+$script:Tv4ApiV2 = $false
 
 function Fail([string]$Message) {
     [Console]::Error.WriteLine("error: $Message")
@@ -64,6 +71,68 @@ function Write-TextLf([string]$Path, [string]$Text) {
     # TV-side scripts and systemd units must be LF + UTF-8 without BOM.
     $normalized = $Text -replace "`r`n", "`n" -replace "`r", "`n"
     [System.IO.File]::WriteAllText($Path, $normalized, $Utf8NoBom)
+}
+
+function Write-SecretFile([string]$Path, [string]$Text) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    [System.IO.File]::WriteAllBytes($Path, $bytes)
+}
+
+function New-RandomSecret([int]$ByteCount) {
+    $buf = New-Object byte[] $ByteCount
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($buf) } finally { $rng.Dispose() }
+    return (($buf | ForEach-Object { $_.ToString("x2") }) -join "")
+}
+
+function Convert-SecureStringToText([System.Security.SecureString]$Secure) {
+    if (-not $Secure) { return "" }
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+    try { return [System.Runtime.InteropServices.Marshal]::PtrToStringUni($bstr) }
+    finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+function Initialize-PanelPass {
+    $pass = $env:PANEL_PASS
+    $interactive = $true
+    try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
+    if (-not $pass -and $interactive) {
+        while ($true) {
+            $s1 = Read-Host "==> panel password (empty = generate)" -AsSecureString
+            $p1 = Convert-SecureStringToText $s1
+            if (-not $p1) { break }
+            $s2 = Read-Host "==> repeat panel password" -AsSecureString
+            $p2 = Convert-SecureStringToText $s2
+            if ($p1 -ceq $p2) { $pass = $p1; break }
+            Write-Host "passwords do not match"
+        }
+    }
+    $passFile = Join-Path $BuildDir "panel.pass"
+    if (-not $pass) {
+        if (-not $interactive -and (Test-Path -LiteralPath $passFile -PathType Leaf)) {
+            $existing = [System.IO.File]::ReadAllText($passFile).Trim()
+            if ($existing) { $pass = $existing }
+        }
+        if (-not $pass) {
+            $pass = New-RandomSecret 8
+            Write-Host "==> generated panel password: $pass (saved in $passFile)"
+        }
+    }
+    if (-not $pass) { Fail "empty panel password" }
+    Write-SecretFile $passFile $pass
+    $script:PanelPass = $pass
+}
+
+function Initialize-ProbeToken {
+    $tokenFile = Join-Path $BuildDir "probe.token"
+    $tok = $env:ROOTPROBE_TOKEN
+    if (-not $tok -and (Test-Path -LiteralPath $tokenFile -PathType Leaf)) {
+        $tok = [System.IO.File]::ReadAllText($tokenFile).Trim()
+    }
+    if (-not $tok) { $tok = New-RandomSecret 16 }
+    if (-not $tok) { Fail "empty root probe token" }
+    Write-SecretFile $tokenFile $tok
+    $script:ProbeToken = $tok
 }
 
 function Resolve-SdbPath([string]$Explicit) {
@@ -244,8 +313,9 @@ Options:
 
 function Wait-Tizen4Root([int]$Attempts) {
     for ($i = 0; $i -lt $Attempts; $i++) {
-        $resp = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "3", "http://${TvIp}:18734/diag")
+        $resp = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "3", "-H", "X-Rootprobe-Token: $($script:ProbeToken)", "http://${TvIp}:18734/diag")
         if ($resp.Code -eq 0 -and $resp.Output -match "(?m)^root=true$") {
+            $script:Tv4ApiV2 = [bool]($resp.Output -match "(?m)^api=2$")
             return $resp.Output
         }
         Start-Sleep -Seconds 1
@@ -254,7 +324,12 @@ function Wait-Tizen4Root([int]$Attempts) {
 }
 
 function Invoke-Tv4Exec([string]$Script) {
-    $resp = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "25", "-G", "--data-urlencode", "cmd=$Script", "http://${TvIp}:18734/exec")
+    $common = @("-fsS", "--noproxy", "*", "-m", "25", "-H", "X-Rootprobe-Token: $($script:ProbeToken)")
+    if ($script:Tv4ApiV2) {
+        $resp = Invoke-CurlCapture ($common + @("--data-urlencode", "cmd=$Script", "http://${TvIp}:18734/exec"))
+    } else {
+        $resp = Invoke-CurlCapture ($common + @("-G", "--data-urlencode", "cmd=$Script", "http://${TvIp}:18734/exec"))
+    }
     if ($resp.Code -ne 0) { Fail "TV /exec request failed: $($resp.Output)" }
     if ($resp.Output -notmatch "(?m)^rc=0$") { Fail "TV command failed:`n$($resp.Output)" }
 }
@@ -562,6 +637,8 @@ function Invoke-Curl([string[]]$Arguments, [switch]$AllowFail) {
 function Install-Tizen4 {
     param([switch]$Experimental)
 
+    Initialize-PanelPass
+    Initialize-ProbeToken
     $script:TizenExe = Resolve-TizenPath $Tizen
     $wgtDir = [System.IO.Path]::Combine($BuildDir, "tizen4", "wgt")
     $tizen4Files = @(
@@ -593,9 +670,17 @@ function Install-Tizen4 {
     New-GzipFile $geoip $geoipGz
     New-GzipFile $geosite $geositeGz
 
+    $stage = "/home/owner/share/tmp/sdk_tools"
+    $probeDebug = Join-Path $BuildDir ".probe.debug"
+    Write-TextLf $probeDebug "1"
+    $null = Invoke-Sdb -Arguments @("-s", $script:Serial, "shell", "mkdir -p '$stage'") -AllowFail -Quiet
+    Push-TvFile (Join-Path $BuildDir "panel.pass") "$stage/panel.pass"
+    Push-TvFile (Join-Path $BuildDir "probe.token") "$stage/.probe.token"
+    Push-TvFile $probeDebug "$stage/.probe.debug"
+
     Initialize-TizenProfile $BuildDir
 
-    $diag = Wait-Tizen4Root 1
+    $diag = Wait-Tizen4Root 6
     $alreadyRoot = ($diag -and ($diag -match "(?m)^root=true$"))
     if (-not $alreadyRoot) {
         Write-Host "==> probing existing rootprobe4.Service"
@@ -649,7 +734,7 @@ function Install-Tizen4 {
             $diag = Wait-Tizen4Root 30
         }
         if (-not $diag) {
-            $d = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "3", "http://${TvIp}:18734/diag")
+            $d = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "3", "-H", "X-Rootprobe-Token: $($script:ProbeToken)", "http://${TvIp}:18734/diag")
             if ($d.Code -eq 0 -and $d.Output) { [Console]::Error.WriteLine($d.Output) }
             if ($Experimental) {
                 [Console]::Error.WriteLine("Tizen 5.x probe did not reach uid 0; see the research routes printed by --help/README.")
@@ -660,7 +745,6 @@ function Install-Tizen4 {
     }
 
     Write-Host "==> pushing runtime files to sdk_tools"
-    $stage = "/home/owner/share/tmp/sdk_tools"
     Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "samxraytv")) "$stage/samxraytv"
     Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "elfloader.js")) "$stage/elfloader.js"
     Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", "samxray-service.js")) "$stage/samxray-service.js"
@@ -675,22 +759,38 @@ function Install-Tizen4 {
         "mv -f '$stage/geoip.dat.gz' '$AppDir/geoip.dat.gz' && " +
         "mv -f '$stage/geosite.dat.gz' '$AppDir/geosite.dat.gz' && " +
         "mv -f '$stage/samxray-service.js' '$AppDir/samxray-service.js' && " +
-        "mv -f '$stage/samxraytv.service' '$UnitDir/samxraytv.service'")
+        "mv -f '$stage/samxraytv.service' '$UnitDir/samxraytv.service' && " +
+        "mv -f '$stage/panel.pass' '$AppDir/panel.pass' && " +
+        "mv -f '$stage/.probe.token' '$AppDir/probe.token'")
     Invoke-Tv4Exec ("chmod 755 '$AppDir/samxraytv' && " +
+        "chmod 600 '$AppDir/panel.pass' '$AppDir/probe.token' && " +
         "chmod 644 '$AppDir/elfloader.js' '$AppDir/samxray-service.js' '$AppDir/geoip.dat.gz' '$AppDir/geosite.dat.gz' '$UnitDir/samxraytv.service' && " +
         "ln -sf '$UnitDir/samxraytv.service' '$UnitDir/default.target.wants/samxraytv.service' && " +
         "chown -R 5001:100 '$UnitDir'")
     Invoke-Tv4Exec "export XDG_RUNTIME_DIR=/run/user/5001 DBUS_SESSION_BUS_ADDRESS='kernel:path=/sys/fs/kdbus/5001-user/bus'; systemctl --user daemon-reload >/dev/null 2>&1 || true"
+    # Restart the app so the freshly pushed binary (with /healthz and panel auth)
+    # runs. A legacy service.js still polls /api/status, so on upgrade leave the
+    # old app in place until the TV reboots into the new service.
+    if ($script:Tv4ApiV2) {
+        Invoke-Tv4Exec "test -f '$AppDir/app.pid' && kill `$(cat '$AppDir/app.pid') 2>/dev/null || true"
+    } else {
+        Write-Host "    legacy rootprobe service detected: reboot the TV to load the hardened service.js"
+    }
     Write-Host "==> cold-boot unit installed: $UnitDir/samxraytv.service"
 
     Write-Host "==> waiting for web panel http://${TvIp}:18080"
     for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 2
-        $status = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/api/status")
+        $status = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/healthz")
         if ($status.Code -eq 0) {
-            Write-Host $status.Output
-            Write-Host ""
-            Write-Host "==> installed. open http://${TvIp}:18080 to load a subscription URL."
+            if ($EnableDebugShell -or $env:ROOTPROBE_DEBUG_SHELL -eq "1") {
+                Invoke-Tv4Exec "printf '1' > '$AppDir/probe.debug' && chmod 600 '$AppDir/probe.debug' && rm -f '$stage/.probe.debug' '$stage/.probe.token'"
+                Write-Host "    root console :18734 stays enabled (token in $(Join-Path $BuildDir 'probe.token'))"
+            } else {
+                Invoke-Tv4Exec "rm -f '$AppDir/probe.debug' '$stage/.probe.debug' '$stage/.probe.token'"
+            }
+            Write-Host "==> panel OK"
+            Write-Host "==> installed. open http://${TvIp}:18080 and sign in with the panel password."
             return
         }
     }
@@ -698,6 +798,7 @@ function Install-Tizen4 {
 }
 
 function Install-Tizen6 {
+    Initialize-PanelPass
     Initialize-Signing $BuildDir
 
     $required = @(
@@ -723,14 +824,16 @@ $tvFiles = @(
     "goloader.runtimeconfig.json",
     "samxraytv-boot.dll",
     "samxraytv-boot.runtimeconfig.json",
-    "samxraytv-proxy.dll",
-    "samxraytv-proxy.runtimeconfig.json",
     "ads_hosts",
     "watchdog.sh"
 )
+if ($EnableSdbProxy) {
+    $tvFiles += @("samxraytv-proxy.dll", "samxraytv-proxy.runtimeconfig.json")
+}
 foreach ($name in $tvFiles) {
     Push-TvFile ([System.IO.Path]::Combine($BuildDir, "tv", $name)) "$AppDir/$name"
 }
+Push-TvFile (Join-Path $BuildDir "panel.pass") "$AppDir/panel.pass"
 
 $arootFiles = @(
     "pkg.tar.gz",
@@ -779,6 +882,15 @@ ExecStart=/usr/bin/dotnet $AppDir/samxraytv-boot.dll $TvIp
 [Install]
 WantedBy=default.target
 "@
+$bootUnitPath = Join-Path $BuildDir "samxraytv-boot.service"
+Write-TextLf $bootUnitPath $bootUnit
+Push-TvFile $bootUnitPath "$UnitDir/samxraytv-boot.service"
+Invoke-TvSh ("chmod 755 '$AppDir/samxraytv' '$AppDir/watchdog.sh' '$AppDir/aroot/sdb_launch.sh' && " +
+    "chmod 600 '$AppDir/panel.pass' && " +
+    "chmod 644 '$UnitDir/samxraytv-boot.service' && " +
+    "ln -sf '$UnitDir/samxraytv-boot.service' '$UnitDir/default.target.wants/samxraytv-boot.service'")
+
+if ($EnableSdbProxy) {
 $proxyUnit = @"
 [Unit]
 Description=SamXrayTV SDB proxy 26102 to 26101
@@ -793,17 +905,12 @@ RestartSec=1
 [Install]
 WantedBy=default.target
 "@
-$bootUnitPath = Join-Path $BuildDir "samxraytv-boot.service"
 $proxyUnitPath = Join-Path $BuildDir "samxraytv-proxy.service"
-Write-TextLf $bootUnitPath $bootUnit
 Write-TextLf $proxyUnitPath $proxyUnit
-Push-TvFile $bootUnitPath "$UnitDir/samxraytv-boot.service"
 Push-TvFile $proxyUnitPath "$UnitDir/samxraytv-proxy.service"
-
-Invoke-TvSh ("chmod 755 '$AppDir/samxraytv' '$AppDir/watchdog.sh' '$AppDir/aroot/sdb_launch.sh' && " +
-    "chmod 644 '$UnitDir/samxraytv-boot.service' '$UnitDir/samxraytv-proxy.service' && " +
-    "ln -sf '$UnitDir/samxraytv-boot.service' '$UnitDir/default.target.wants/samxraytv-boot.service' && " +
+Invoke-TvSh ("chmod 644 '$UnitDir/samxraytv-proxy.service' && " +
     "ln -sf '$UnitDir/samxraytv-proxy.service' '$UnitDir/default.target.wants/samxraytv-proxy.service'")
+}
 
 Write-Host "==> starting root hook (archive-root package)"
 Invoke-TvSh ". '$AppDir/aroot/sdb_launch.sh'"
@@ -812,15 +919,27 @@ Write-Host "==> waiting for web panel http://${TvIp}:18080"
 $ok = $false
 for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 2
-    $code = Invoke-Curl @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/api/status") -AllowFail
+    $code = Invoke-Curl @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/healthz") -AllowFail
     if ($code -eq 0) { $ok = $true; break }
 }
 if (-not $ok) {
     Fail "panel did not answer; check $AppDir/rootboot.log, watchdog.log, app.log on the TV"
 }
-Invoke-Curl @("-fsS", "--noproxy", "*", "-m", "4", "http://${TvIp}:18080/api/status") | Out-Null
-Write-Host ""
-Write-Host "==> installed. open http://${TvIp}:18080 to load a subscription URL."
+if (-not $EnableSdbProxy) {
+$disableProxy = @'
+rm -f '/opt/usr/home/owner/.config/systemd/user/samxraytv-proxy.service' '/opt/usr/home/owner/.config/systemd/user/default.target.wants/samxraytv-proxy.service'
+for p in /proc/[0-9]*; do
+  [ -d "$p" ] || continue
+  c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+  case "$c" in
+    *samxraytv-proxy.dll*) kill "${p#/proc/}" 2>/dev/null || true ;;
+  esac
+done
+'@
+    Invoke-TvSh $disableProxy
+}
+Write-Host "==> panel OK"
+Write-Host "==> installed. open http://${TvIp}:18080 and sign in with the panel password."
 }
 
 if (-not (Test-Path -LiteralPath $BuildDir -PathType Container)) {
