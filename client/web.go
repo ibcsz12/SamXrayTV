@@ -99,7 +99,25 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (a *App) routes() *http.ServeMux {
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		}
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Max-Age", "600")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	// /healthz is intentionally unauthenticated and carries no state: the TV
 	// watchdog, service.js and the installer poll it to see if the app is up.
@@ -128,7 +146,7 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/split", a.withAuth(a.handleSplit))
 	mux.HandleFunc("/api/qr", a.withAuth(a.handleQR))
 	mux.HandleFunc("/api/log", a.withAuth(a.handleLog))
-	return mux
+	return withCORS(mux)
 }
 
 func (a *App) handleIcon(w http.ResponseWriter, r *http.Request) {

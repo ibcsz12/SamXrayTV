@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SamXrayTV</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-state="off">
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-mark" src="icon.png" alt="SamXrayTV">
+    <div>
+      <div class="brand-name">SamXrayTV</div>
+      <div class="brand-sub">VLESS · Tizen</div>
+    </div>
+  </div>
+  <div id="pill" class="pill"><span class="pill-dot"></span><span id="pillText">Отключено</span></div>
+</header>
+
+<main class="stage">
+  <section class="power-module">
+    <div class="power-wrap">
+      <div class="power-ring"></div>
+      <button type="button" id="powerBtn" class="power" aria-label="Включить или выключить VPN">
+        <svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
+      </button>
+    </div>
+    <div id="stateBig" class="state-big">Отключено</div>
+    <div id="stateHint" class="state-hint">Нажмите для подключения</div>
+    <div class="status-lines">
+      <div class="status-line">Статус: <span id="stStatus">—</span></div>
+      <div class="status-line">Сервер: <span id="stServer">—</span></div>
+    </div>
+    <div class="actions">
+      <button type="button" id="btnRefresh" class="btn btn-ghost">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        <span>Обновить подписку</span>
+      </button>
+      <button type="button" id="btnPing" class="btn btn-violet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 18.5a9 9 0 1 1 14.2 0"/><path d="m12 14 4.2-5.2"/><circle cx="12" cy="14" r="1.6" fill="currentColor" stroke="none"/></svg>
+        <span>Пинг</span>
+      </button>
+      <button type="button" id="btnDelete" class="btn btn-danger">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10.2 10.8v5.4M13.8 10.8v5.4"/></svg>
+        <span>Удалить</span>
+      </button>
+    </div>
+  </section>
+
+  <section class="server-section">
+    <div class="srv-head">
+      <span class="srv-title">Серверы</span>
+      <span id="srvMeta" class="srv-meta">—</span>
+    </div>
+    <div id="serverList" class="server-list"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<div id="confirmModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-title">Удалить подписку?</div>
+    <div id="confirmText" class="modal-text"></div>
+    <div class="modal-actions">
+      <button type="button" id="confirmCancel" class="btn btn-ghost">Отмена</button>
+      <button type="button" id="confirmOk" class="btn btn-danger">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<div id="passModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-title">Пароль панели</div>
+    <div class="modal-text">Введите пароль веб-панели SamXrayTV (порт 18080).</div>
+    <input type="password" id="passInput" class="modal-input" placeholder="Пароль" autocomplete="off">
+    <div id="passErr" class="modal-err" hidden></div>
+    <div class="modal-actions">
+      <button type="button" id="passOk" class="btn btn-primary">Войти</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
