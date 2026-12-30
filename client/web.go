@@ -798,8 +798,8 @@ body[data-state="wait"] .state-big { color: var(--amber); }
 .view-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
 .server-tools { display: flex; gap: 10px; align-items: center; flex: 1 1 auto; justify-content: flex-end; min-width: 240px; }
 .search { position: relative; flex: 1 1 260px; max-width: 420px; }
-.search svg { position: absolute; left: 12px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--dim); }
-.search input { width: 100%; padding: 10px 12px 10px 36px; }
+.search svg { position: absolute; left: 14px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
+.search input[type="text"] { width: 100%; padding: 10px 14px 10px 42px; }
 input[type="url"], input[type="text"], input:not([type]) {
   width: 100%; background: var(--bg-deep); color: var(--text);
   border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; font-size: 14px; outline: none;
