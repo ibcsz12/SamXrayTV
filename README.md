@@ -15,9 +15,9 @@
 </div>
 
 <div align="center">
-  <img alt="SamXrayTV web panel" src="./media/panel.png" width="640">
+  <img alt="SamXrayTV web panel" src="./media/screens/01-home.png" width="640">
   <br>
-  <sub>SamXrayTV web panel</sub>
+  <sub>SamXrayTV web panel — Home</sub>
 </div>
 
 # SamXrayTV
