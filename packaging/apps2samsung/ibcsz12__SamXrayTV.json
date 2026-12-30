@@ -1,0 +1,18 @@
+{
+  "name": "SamXrayTV",
+  "description": "VLESS VPN client for Samsung Tizen TVs with a web control panel. Tizen 4.0 rootprobe4 WGT package: gains root on the TV, runs an on-boot service and loads the SamXrayTV runtime from /opt/usr/home/owner/share/samxraytv (staged by the project installer). After install set Developer Mode Host PC IP to 127.0.0.1 and restart the TV.",
+  "category": "tools",
+  "repo": "ibcsz12/SamXrayTV",
+  "repo_label": "ibcsz12",
+  "source": "release",
+  "branch": "main",
+  "flags": ["root"],
+  "assets": [
+    {
+      "match": "^samxraytv-v[0-9.]+-tizen4-rootprobe4[.]wgt$",
+      "variant": "Tizen 4.0 rootprobe4 (WGT)",
+      "output_name": "SamXrayTV-Tizen4-rootprobe4.wgt"
+    }
+  ],
+  "preview_image": "https://raw.githubusercontent.com/ibcsz12/SamXrayTV/main/media/review-en/01_home_en.png"
+}

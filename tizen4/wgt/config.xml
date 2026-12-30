@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://rootprobe4.local/app" version="1.0.1" viewmodes="maximized">
+        id="http://rootprobe4.local/app" version="1.1.0" viewmodes="maximized">
   <tizen:application id="rootprobe4.Main" package="rootprobe4"
                      required_version="3.0"/>
   <feature name="http://tizen.org/feature/web.service"/>

@@ -72,6 +72,8 @@ jobs:
             "$STAGE/build/aroot/public.pem"
           tar -C pkg -czf "samxraytv-${GITHUB_REF_NAME}.tar.gz" "samxraytv-${GITHUB_REF_NAME}"
           sha256sum "samxraytv-${GITHUB_REF_NAME}.tar.gz" > "samxraytv-${GITHUB_REF_NAME}.tar.gz.sha256"
+          cp "$STAGE/build/tizen4/rootprobe4.wgt" "samxraytv-${GITHUB_REF_NAME}-tizen4-rootprobe4.wgt"
+          sha256sum "samxraytv-${GITHUB_REF_NAME}-tizen4-rootprobe4.wgt" > "samxraytv-${GITHUB_REF_NAME}-tizen4-rootprobe4.wgt.sha256"
           ls -la samxraytv-${GITHUB_REF_NAME}*
 
       - uses: softprops/action-gh-release@v2
@@ -79,4 +81,6 @@ jobs:
           files: |
             samxraytv-*.tar.gz
             samxraytv-*.tar.gz.sha256
+            samxraytv-*.wgt
+            samxraytv-*.wgt.sha256
           generate_release_notes: true

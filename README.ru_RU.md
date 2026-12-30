@@ -51,12 +51,29 @@ Root-доступ получается одним из двух маршруто
   - `4.x` → WGT `rootprobe4` + JS ELF-загрузчик;
   - `5.x` → исследовательский гайд (без ложных обещаний);
   - `6.0+` → SDB-инъекция + dotnet `goloader`.
-- **Прозрачный перехват трафика** — NAT-цепочки `SAMXRAYTV` / `SAMXRAYTV_F` перенаправляют трафик ТВ на локальные порты xray; приватные сети, IP серверов подписки и `1.1.1.1` исключены, рекламные хосты блокируются. RU-direct правила не используются: `direct` для перехваченного трафика зацикливает `direct → iptables REDIRECT → redirect-in` и исчерпывает файловые дескрипторы.
+- **Прозрачный перехват трафика** — NAT-цепочки `SAMXRAYTV` / `SAMXRAYTV_F` перенаправляют трафик ТВ на локальные порты xray; приватные сети, IP серверов подписки, `1.1.1.1` и bypass-CIDR split tunnel исключены, рекламные хосты блокируются. RU-direct правила не используются: `direct` для перехваченного трафика зацикливает `direct → iptables REDIRECT → redirect-in` и исчерпывает файловые дескрипторы.
 - **Блокировка рекламы** — файл `ads_hosts` bind-монтируется поверх `/etc/hosts` в mount-namespace init-процесса.
-- **Веб-панель управления** — адаптивный интерфейс на `:18080`: стильная страница входа `/auth` (без браузерного Basic-попапа), HttpOnly-кука сессии, список серверов, переключатель VPN, проверка IP, тест задержки, живой лог и кнопка выхода.
+- **Веб-панель управления** — адаптивный интерфейс на `:18080` на **русском / English / Español** (выбор языка хранится в `localStorage`): стильная страница входа `/auth` (без браузерного Basic-попапа), HttpOnly-кука сессии, список серверов, переключатель VPN, проверка IP, тест задержки, живой лог и кнопка выхода.
+- **Живой счётчик скорости** — на главной карточки «Отправлено/Получено» показывают скорость в байт/с из `stats` встроенного xray (опрос раз в секунду), а также суммарный трафик и аптайм (`GET /api/speed`).
+- **Пинг через прокси как в Happ (по умолчанию)** — тест задержки делает `GET https://www.gstatic.com/generate_204` через временный SOCKS-инбаунд xray для каждого сервера (две попытки, берётся лучшая), а не голый TCP-dial. Результаты прилетают в список по мере готовности потоком (NDJSON), группы подписок плавно сворачиваются. Обычный TCP-пинг остался в **Настройки → Режим пинга**.
+- **Split tunnel (список обхода)** — в **Настройки → Split tunnel** задаются домены и IPv4/CIDR. Домены резолвятся в IPv4 в приложении и пишутся `RETURN`-правилами в начало NAT-цепочки `SAMXRAYTV` перед `REDIRECT`: совпавшие направления идут напрямую, остальное — через VPN. Пока VPN запущен, список обновляется каждые 5 минут (домены могут менять IP); конфиг лежит в `state.json`.
+- **QR-коды подписок** — кнопка **QR** у каждой сохранённой подписки и в модалке добавления рисует сканируемый QR (`GET /api/qr?text=…`, PNG 320 px) для переноса ссылки на телефон.
+- **WGT-пакет Tizen 4.0** — `scripts/build.sh --tizen4` собирает готовый `build/tizen4/rootprobe4.wgt` (неподписанный zip; подписывается установщиком через Tizen CLI или переподписывается Apps2Samsung сертификатом пользователя). К тегу релиза прикрепляется `samxraytv-vX.Y.Z-tizen4-rootprobe4.wgt` + `.sha256`; манифест для каталога Apps2Samsung лежит в `packaging/apps2samsung/ibcsz12__SamXrayTV.json` (`flags: ["root"]`).
 - **Переживает перезагрузки** — пользовательские systemd-юниты поднимают root-сервис на обоих маршрутах (WGT-сервис на Tizen 4.x, boot-хук на Tizen 6.0+).
 - **Самовосстановление** — root-watchdog каждые 6 секунд проверяет панель, перезапускает упавшее/зависшее приложение, ограничивает логи 5 МиБ и настраивает Go под низкую память ТВ (`GOMEMLIMIT=450MiB`, `GODEBUG=asyncpreemptoff=1`).
 - **Никаких захардкоженных секретов** — все IP, ссылки подписок, ключи и пути настраиваются или генерируются локально при сборке.
+
+## 🖼 Скриншоты
+
+![Веб-панель SamXrayTV — живое демо](./media/panel-demo.gif)
+
+| Главная (скорость) | Серверы |
+|--------------------|---------|
+| ![Главная](./media/screens/01-home.png) | ![Серверы](./media/screens/02-servers.png) |
+| **Тест задержки (результаты потоком)** | **Добавление подписки (QR)** |
+| ![Тест задержки](./media/screens/03-ping-stream.png) | ![Добавление подписки](./media/screens/04-add-subscription.png) |
+| **Ручные ссылки** | **Живой лог** |
+| ![Ручные ссылки](./media/screens/05-add-manual.png) | ![Живой лог](./media/screens/06-log.png) |
 
 ## 🧭 Как это работает
 
@@ -128,7 +145,7 @@ Root-доступ получается одним из двух маршруто
 **Машина для сборки (Linux)**
 - Go **1.27+** (модуль использует `go 1.27` и псевдоверсию `xray-core` через Go module proxy).
 - .NET SDK **8.0** с targeting pack `netcoreapp3.1` (NuGet `microsoft.netcore.app.ref` подтянется автоматически; сборка с `CheckEolTargetFramework=false` уже выставлена в `.csproj`).
-- `openssl`, `tar`, `base64`, `curl`.
+- `openssl`, `tar`, `base64`, `zip`, `curl`.
 - Samsung `sdb` (отдельно или из Tizen Studio).
 - `tizen` CLI (Tizen Studio) — только для WGT-маршрута Tizen 4.x.
 
@@ -160,7 +177,9 @@ cd samxraytv-v*
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
 ```
 
-В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, исходники Tizen 4.0 WGT (`tizen4/`), root-скрипты и оба установщика (`install.sh`, `install.ps1`). При первом запуске установщик генерирует личный сертификат/ключ в `build/keys/`, подписывает payload'ы и заливает всё по SDB.
+В архиве уже лежат собранный ARM-бинарь `samxraytv`, все `.dll`-сборки, исходники Tizen 4.0 WGT и готовый `build/tizen4/rootprobe4.wgt`, root-скрипты и оба установщика (`install.sh`, `install.ps1`). При первом запуске установщик генерирует личный сертификат/ключ в `build/keys/`, подписывает payload'ы и заливает всё по SDB.
+
+**WGT-ассет Tizen 4.0 / Apps2Samsung.** К каждому релизу дополнительно прикрепляется `samxraytv-vX.Y.Z-tizen4-rootprobe4.wgt` и его `.sha256`. `.wgt` — это неподписанный Tizen-zip: установщик подписывает его локально вашим сертификатом Tizen, а Apps2Samsung переподписывает пакеты каталога сертификатом пользователя при установке. Чтобы добавить приложение в Apps2Samsung, укажите ссылку на репозиторий в **Settings → Installing → Your sources** или отправьте манифест `packaging/apps2samsung/ibcsz12__SamXrayTV.json` в каталог [Apps2Samsung community packages](https://github.com/Apps2Samsung/tizen-community-packages) (`flags: ["root"]` — после установки выставьте Developer Mode Host PC IP в `127.0.0.1` и перезагрузите ТВ). WGT ставит root-сервис `rootprobe4`; рантайм (`samxraytv`, загрузчики, geo-данные) на ТВ раскладывает `scripts/install.sh --skip-build`.
 
 При каждой установке установщик задаёт пароль веб-панели: спрашивает скрытым вводом (пустой ввод = сгенерировать) или берёт `PANEL_PASS` из окружения. Пароль хранится локально в `build/panel.pass` (chmod 600) и на ТВ в `APP_DIR/panel.pass`. Для Tizen 4.x генерируется 32-hex токен root-зонда в `build/probe.token` (или задайте `ROOTPROBE_TOKEN`). Опциональные флаги: `--enable-sdb-proxy` / `-EnableSdbProxy` ставит LAN SDB-прокси на `:26102` (по умолчанию выключен); `--enable-debug-shell` / `-EnableDebugShell` (или `ROOTPROBE_DEBUG_SHELL=1`) оставляет root-консоль Tizen 4.x `:18734` слушающей после установки (по умолчанию закрыта; токен всё равно требуется).
 
@@ -265,6 +284,7 @@ build/
 │   ├── watchdog.sh
 │   └── ads_hosts
 ├── tizen4/
+│   ├── rootprobe4.wgt   # готовый неподписанный WGT (config.xml, icon, index.html, service.js)
 │   └── wgt/             # исходники WGT rootprobe4 (config.xml, icon, service.js)
 ├── aroot/               # заливается в .../samxraytv/aroot
 │   ├── pkg.tar.gz       # root-пакет (внутри launch.sh)
@@ -283,7 +303,7 @@ build/
 cd client && go test ./...
 ```
 
-Пуш тега версии (`git tag v1.0.0 && git push origin v1.0.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.0.0.tar.gz` и его `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `build/tizen4`, `tizen4`, `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключи и сертификаты генерируются локально на машине пользователя и никуда не уходят.
+Пуш тега версии (`git tag v1.1.0 && git push origin v1.1.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.1.0.tar.gz` с `.sha256` и `samxraytv-v1.1.0-tizen4-rootprobe4.wgt` с `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `build/tizen4` (с `rootprobe4.wgt`), `tizen4`, `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключи и сертификаты генерируются локально на машине пользователя и никуда не уходят.
 
 ## 🔒 Безопасность
 
@@ -305,7 +325,7 @@ SamXrayTV может открывать на ТВ три TCP-порта. Дер�
 
 ### Веб-панель
 
-Откройте `http://<TV_IP>:18080`. Панель перенаправит на `/auth`; введите пароль из `build/panel.pass` и вернётесь на панель. На странице: название подписки, срок действия, счётчики трафика, объявление, список серверов с задержкой/типом, переключатель VPN, кнопка проверки IP, живой лог и кнопка **«Выйти»** в шапке.
+Откройте `http://<TV_IP>:18080`. Панель перенаправит на `/auth`; введите пароль из `build/panel.pass` и вернётесь на панель. В шапке три вкладки (**Home**, **Servers**, **Settings**), выбор языка (Русский / English / Español), **Log**, **+ Add** и статус VPN с кнопкой **«Выйти»**. **Home** — переключатель питания, выбранный сервер, живые карточки скорости отправки/получения (байт/с) и время работы; **Servers** — подписки с поиском, групповой тест задержки с потоковой выдачей результатов и кнопка **QR** у каждой сохранённой подписки; **Settings** — режим пинга (`proxy` по умолчанию, `tcp` опционально) и списки обхода split tunnel.
 
 ### HTTP API
 
@@ -320,13 +340,20 @@ SamXrayTV может открывать на ТВ три TCP-порта. Дер�
 | POST  | `/auth`       | `password=...&next=/`             | Ставит куку `samxray_auth` и редиректит на безопасный same-origin `next`; неверный пароль → `401`, нет `panel.pass` → `503` |
 | POST  | `/auth/logout`| —                                 | Очищает куку и редиректит на `/auth`                 |
 | GET   | `/healthz`    | —                                 | `{"ok":true}`, health-проверка без авторизации       |
-| GET   | `/api/status` | —                                 | `enabled`, `running`, `selected`, мета подписки, серверы, сохранённые `subs`, `lastError` |
+| GET   | `/api/status` | —                                 | `enabled`, `running`, `selected`, мета подписки, серверы, сохранённые `subs`, `pingMode`, `splitEnabled`, `splitDomains`, `splitIPs`, `lastError` |
 | POST  | `/api/sub`    | `{"url":"https://..."}`           | Загрузка/обновление подписки (plain, Base64, gzip) и запись в `subs` |
+| POST  | `/api/manual` | `{"links":"vless://...","name":"..."}` | Ручной список ссылок как подписка `manual://<id>` |
 | POST  | `/api/sub/delete` | `{"url":"https://..."}`       | Удалить сохранённую подписку; активная останавливает VPN и чистит кэш конфига |
 | POST  | `/api/select` | `{"selected":3}`                  | Выбор сервера по индексу; `-1` = авто (`leastPing`)  |
 | POST  | `/api/toggle` | `{"enabled":true}`                | Включить/выключить VPN и правила iptables            |
 | GET   | `/api/ip`     | —                                 | Текущий внешний IP через активный маршрут            |
-| GET   | `/api/log`    | —                                 | Хвост лога приложения                                |
+| GET   | `/api/speed`  | —                                 | Скорость в байт/с: `running`, `up`, `down`, `upTotal`, `downTotal` |
+| POST  | `/api/ping`   | `{"index":-1,"stream":true}`      | Замер задержки по всем серверам (`index` ≥ 0 — один). При `stream:true` — NDJSON `{"i":3,"ms":124}` … `{"done":true}`; иначе `{"pings":{...},"mode":"proxy"}` |
+| POST  | `/api/pingmode` | `{"mode":"proxy"}`              | Режим пинга: `proxy` (по умолчанию, Happ-style GET через SOCKS) или `tcp` (голый dial) |
+| GET   | `/api/split`  | —                                 | Конфиг split tunnel: `enabled`, `domains`, `ips`, разрешённые `bypass` CIDR |
+| POST  | `/api/split`  | `{"enabled":true,"domains":["youtube.com"],"ips":["203.0.113.0/24"]}` | Проверка + сохранение split tunnel, резолв доменов и немедленная перестройка iptables; `400` на битый домен/IP |
+| GET   | `/api/qr?text=...` | —                            | PNG QR-код (320 px, Medium EC, `text` до 2048 байт); пустой `text` → `400` |
+| GET   | `/api/log`    | —                                 | Хвост лога приложения (`app`) и `xray.log` (`xray`)   |
 
 Примеры:
 
@@ -352,6 +379,13 @@ curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/selec
   -H 'Content-Type: application/json' -d '{"selected":0}'
 curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/toggle" \
   -H 'Content-Type: application/json' -d '{"enabled":true}'
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/split" \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"domains":["youtube.com"],"ips":["203.0.113.0/24"]}'
+
+# QR-код подписки в PNG
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" --get --data-urlencode 'text=https://example.com/subscription' \
+  -o sub-qr.png "http://$TV:18080/api/qr"
 ```
 
 Если на рабочей машине настроен HTTP-прокси, для локальных адресов добавляйте к `curl` `--noproxy '*'`.
@@ -398,7 +432,7 @@ curl --noproxy '*' -H "X-Rootprobe-Token: $TOKEN" \
 | `panel.session`      | Случайный HMAC-секрет для кук `samxray_auth`, создаётся при первом входе (chmod 600) |
 | `probe.token`        | Секрет `X-Rootprobe-Token` для Tizen 4.x (chmod 600)               |
 | `probe.debug`        | Флаг отладки Tizen 4.x; пока файл есть, слушает `:18734`           |
-| `state.json`         | `enabled`, `selected`, `subURL`, список `subs[]` (url/title/updatedAt/servers) |
+| `state.json`         | `enabled`, `selected`, `subURL`, список `subs[]` (url/title/updatedAt/servers), `pingMode`, `splitEnabled`, `splitDomains[]`, `splitIPs[]` |
 | `meta.json`          | Кэш метаданных подписки и разобранных серверов                     |
 | `config.json`        | Сгенерированный конфиг xray                                        |
 | `xray.log`           | Лог ошибок xray (уровень `warning`; `access: none`)                |

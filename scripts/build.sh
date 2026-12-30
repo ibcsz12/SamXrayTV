@@ -61,6 +61,12 @@ cp "$ROOT/tizen4/samxraytv.service" "$OUT/tv/samxraytv.service"
 chmod 644 "$OUT/tv/elfloader.js" "$OUT/tv/samxray-service.js" "$OUT/tv/samxraytv.service"
 chmod 755 "$OUT/tv/samxraytv"
 
+echo "==> packaging rootprobe4.wgt"
+need zip
+rm -f "$OUT/tizen4/rootprobe4.wgt" \
+  "$OUT/tizen4/wgt/author-signature.xml" "$OUT/tizen4/wgt/signature1.xml"
+( cd "$OUT/tizen4/wgt" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | zip -X -q -9 "$OUT/tizen4/rootprobe4.wgt" -@ )
+
 if [ "$TIZEN4_ONLY" -eq 0 ]; then
   build_cs() {
     local project="$1" name="$2"

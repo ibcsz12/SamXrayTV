@@ -51,12 +51,29 @@ The Tizen 6.0 route depends on the firmware still allowing `archive-root` throug
   - `4.x` → WGT `rootprobe4` + JS ELF loader;
   - `5.x` → research guide (no false promises);
   - `6.0+` → SDB injection + dotnet `goloader`.
-- **Transparent traffic interception** — `iptables` NAT chains `SAMXRAYTV` / `SAMXRAYTV_F` redirect TV traffic to local xray inbound ports; private networks, subscription server IPs and `1.1.1.1` are excluded, while ad hosts are blocked. RU-direct routing rules are not used: a direct rule on redirected traffic loops `direct → iptables REDIRECT → redirect-in` and exhausts file descriptors.
+- **Transparent traffic interception** — `iptables` NAT chains `SAMXRAYTV` / `SAMXRAYTV_F` redirect TV traffic to local xray inbound ports; private networks, subscription server IPs, `1.1.1.1` and split-tunnel bypass CIDRs are excluded, while ad hosts are blocked. RU-direct routing rules are not used: a direct rule on redirected traffic loops `direct → iptables REDIRECT → redirect-in` and exhausts file descriptors.
 - **Ad blocking** — a curated `ads_hosts` file is bind-mounted over `/etc/hosts` in the init mount namespace.
-- **Web control panel** — responsive Russian/English-friendly UI on `:18080` with a styled password login page `/auth` (no browser Basic popup), HttpOnly session cookie, server list, one-tap VPN toggle, IP check, latency test, live log and a logout button.
+- **Web control panel** — responsive UI on `:18080` in **Русский / English / Español** (language picker persisted in `localStorage`), styled password login page `/auth` (no browser Basic popup), HttpOnly session cookie, server list, one-tap VPN toggle, IP check, latency test, live log and a logout button.
+- **Live speed meter** — the Home tab shows real-time upload/download rates (bytes/s) read from the embedded xray inbound `stats` every second, plus total traffic and session uptime (`GET /api/speed`).
+- **Happ-style proxy ping (default)** — the latency test sends `GET https://www.gstatic.com/generate_204` through each server's temporary xray SOCKS inbound (two attempts, best result) instead of a bare TCP dial, matching Happ's proxy latency. Results stream into the server list one by one as they finish (NDJSON), and subscription groups collapse smoothly. A plain TCP-dial mode is still available in **Settings → Ping mode**.
+- **Split tunnel (bypass list)** — **Settings → Split tunnel** accepts domains and IPv4/CIDR entries. Domains are resolved to IPv4 in the app and written as `RETURN` rules at the top of the `SAMXRAYTV` NAT chain ahead of `REDIRECT`, so matched destinations leave directly while everything else stays in the VPN. The bypass list refreshes every 5 minutes while the VPN is running (domains can change IPs); config lives in `state.json`.
+- **Subscription QR codes** — a **QR** button next to every saved subscription and in the add-subscription modal renders a scannable QR (`GET /api/qr?text=…`, PNG 320 px) for importing the link on a phone.
+- **Tizen 4.0 WGT package** — `scripts/build.sh --tizen4` emits a ready `build/tizen4/rootprobe4.wgt` (unsigned zip; signed by the Tizen CLI installer, or re-signed by Apps2Samsung with the user's own Samsung/Tizen certificate). Release tags attach it as `samxraytv-vX.Y.Z-tizen4-rootprobe4.wgt` + `.sha256`; the Apps2Samsung community catalog manifest is in `packaging/apps2samsung/ibcsz12__SamXrayTV.json` (`flags: ["root"]`).
 - **Survives reboots** — Tizen user systemd units start the root service on both routes (WGT service on Tizen 4.x, boot hook on Tizen 6.0+).
 - **Self-healing** — root watchdog checks the web panel every 6 seconds, restarts the app on crash/hang, caps logs at 5 MiB, and tunes the Go runtime for low-memory TV environments (`GOMEMLIMIT=450MiB`, `GODEBUG=asyncpreemptoff=1`).
 - **No hard-coded secrets** — all IPs, subscription URLs, keys and paths are configurable or generated locally at build time.
+
+## 🖼 Screenshots
+
+![SamXrayTV web panel — live demo](./media/panel-demo.gif)
+
+| Home (live speed) | Servers |
+|-------------------|---------|
+| ![Home](./media/screens/01-home.png) | ![Servers](./media/screens/02-servers.png) |
+| **Latency test (results stream in)** | **Add subscription (with QR)** |
+| ![Latency test](./media/screens/03-ping-stream.png) | ![Add subscription](./media/screens/04-add-subscription.png) |
+| **Manual proxy links** | **Live log** |
+| ![Manual links](./media/screens/05-add-manual.png) | ![Live log](./media/screens/06-log.png) |
 
 ## 🧭 How It Works
 
@@ -128,7 +145,7 @@ TV boot
 **Build host (Linux)**
 - Go **1.27+** (module uses `go 1.27` and a `xray-core` pseudo-version resolved through the Go module proxy).
 - .NET SDK **8.0** with the `netcoreapp3.1` targeting pack (NuGet `microsoft.netcore.app.ref` restores automatically; build with `CheckEolTargetFramework=false`, already set in the `.csproj` files).
-- `openssl`, `tar`, `base64`, `curl`.
+- `openssl`, `tar`, `base64`, `zip`, `curl`.
 - Samsung `sdb` (standalone or from Tizen Studio).
 - `tizen` CLI (Tizen Studio) only for the Tizen 4.x WGT route.
 
@@ -160,7 +177,9 @@ cd samxraytv-v*
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
 ```
 
-The archive contains the compiled `samxraytv` ARM binary, all `.dll` assemblies, the Tizen 4.0 WGT sources (`tizen4/`), root scripts and both installers (`install.sh`, `install.ps1`). On the first run the installer generates your personal certificate/key in `build/keys/`, signs the payloads and pushes everything over SDB.
+The archive contains the compiled `samxraytv` ARM binary, all `.dll` assemblies, the Tizen 4.0 WGT sources and prebuilt `build/tizen4/rootprobe4.wgt`, root scripts and both installers (`install.sh`, `install.ps1`). On the first run the installer generates your personal certificate/key in `build/keys/`, signs the payloads and pushes everything over SDB.
+
+**Tizen 4.0 WGT asset / Apps2Samsung.** Every release also attaches `samxraytv-vX.Y.Z-tizen4-rootprobe4.wgt` and its `.sha256` next to the tarball. The `.wgt` is an unsigned Tizen zip: the installer signs it locally with your Tizen certificate, and Apps2Samsung re-signs catalog packages with the user's own Samsung/Tizen certificate on install. To list the app in Apps2Samsung, add the repository link under **Settings → Installing → Your sources**, or submit the manifest in `packaging/apps2samsung/ibcsz12__SamXrayTV.json` to the [Apps2Samsung community packages](https://github.com/Apps2Samsung/tizen-community-packages) catalog (`flags: ["root"]` — after install set Developer Mode Host PC IP to `127.0.0.1` and restart the TV). The WGT installs the `rootprobe4` root service; the runtime (`samxraytv`, loaders, geo data) is staged on the TV by `scripts/install.sh --skip-build`.
 
 On every install the installer provisions the web panel password: it prompts with hidden input (empty input = generate), or takes `PANEL_PASS` from the environment. The password is stored locally in `build/panel.pass` (chmod 600) and on the TV in `APP_DIR/panel.pass`. For Tizen 4.x a 32-hex root-probe token is generated in `build/probe.token` (or set `ROOTPROBE_TOKEN`). Optional switches: `--enable-sdb-proxy` / `-EnableSdbProxy` installs the LAN SDB proxy on `:26102` (off by default); `--enable-debug-shell` / `-EnableDebugShell` (or `ROOTPROBE_DEBUG_SHELL=1`) keeps the Tizen 4.x root console `:18734` listening after install (closed by default; the token is still required).
 
@@ -265,6 +284,7 @@ build/
 │   ├── watchdog.sh
 │   └── ads_hosts
 ├── tizen4/
+│   ├── rootprobe4.wgt   # prebuilt unsigned WGT (config.xml, icon, index.html, service.js)
 │   └── wgt/             # rootprobe4 WGT source tree (config.xml, icon, service.js)
 ├── aroot/               # push to .../samxraytv/aroot
 │   ├── pkg.tar.gz       # root boot package (contains launch.sh)
@@ -283,7 +303,7 @@ Run the Go tests:
 cd client && go test ./...
 ```
 
-Pushing a version tag (`git tag v1.0.0 && git push origin v1.0.0`) runs the same build in GitHub Actions and attaches `samxraytv-v1.0.0.tar.gz` plus its `.sha256` to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `build/tizen4`, `tizen4`, `scripts/install.sh`, `scripts/install.ps1` and `scripts/sign.sh`; signing keys and certificates are generated locally on the user's machine and never leave it.
+Pushing a version tag (`git tag v1.1.0 && git push origin v1.1.0`) runs the same build in GitHub Actions and attaches `samxraytv-v1.1.0.tar.gz` plus its `.sha256`, and `samxraytv-v1.1.0-tizen4-rootprobe4.wgt` plus its `.sha256`, to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `build/tizen4` (with `rootprobe4.wgt`), `tizen4`, `scripts/install.sh`, `scripts/install.ps1` and `scripts/sign.sh`; signing keys and certificates are generated locally on the user's machine and never leave it.
 
 ## 🔒 Security
 
@@ -305,7 +325,7 @@ SamXrayTV can open three TCP ports on the TV. Keep all of them on the LAN — ne
 
 ### Web panel
 
-Open `http://<TV_IP>:18080`. The panel redirects to `/auth`; enter the password from `build/panel.pass` and you land back on the panel. The page shows subscription title, expiry, traffic counters, announcement, server list with latency/type badges, a VPN toggle, an IP-check button, a live log tail and a **Выйти** (logout) button in the header.
+Open `http://<TV_IP>:18080`. The panel redirects to `/auth`; enter the password from `build/panel.pass` and you land back on the panel. The header has three tabs (**Home**, **Servers**, **Settings**), a language picker (Русский / English / Español), **Log**, **+ Add** and the VPN status pill with a **Выйти** (logout) button. **Home** shows the power toggle, selected server, live upload/download speed cards (bytes/s) and session uptime; **Servers** lists subscriptions with search, per-group latency test that streams results as they arrive, and a **QR** button on every saved subscription; **Settings** holds the ping mode (`proxy` by default, `tcp` optional) and the split-tunnel bypass lists.
 
 ### HTTP API
 
@@ -320,13 +340,20 @@ Every route except `/auth`, `/auth/logout` and `/healthz` requires authenticatio
 | POST   | `/auth`        | `password=...&next=/`             | Set `samxray_auth` cookie and redirect to a safe same-origin `next`; wrong password → `401`, missing `panel.pass` → `503` |
 | POST   | `/auth/logout` | —                                 | Clear the cookie and redirect to `/auth`             |
 | GET    | `/healthz`     | —                                 | `{"ok":true}`, unauthenticated health check         |
-| GET    | `/api/status`  | —                                 | `enabled`, `running`, `selected`, subscription meta, server list, saved `subs`, `lastError` |
+| GET    | `/api/status`  | —                                 | `enabled`, `running`, `selected`, subscription meta, server list, saved `subs`, `pingMode`, `splitEnabled`, `splitDomains`, `splitIPs`, `lastError` |
 | POST   | `/api/sub`     | `{"url":"https://..."}`           | Fetch/refresh subscription (plain, Base64, gzip) and remember it in `subs` |
+| POST   | `/api/manual`  | `{"links":"vless://...","name":"..."}` | Save a manual proxy-link list as a `manual://<id>` subscription |
 | POST   | `/api/sub/delete` | `{"url":"https://..."}`        | Remove a saved subscription; active one stops the VPN and clears cached config |
 | POST   | `/api/select`  | `{"selected":3}`                  | Select server by index; `-1` = auto (leastPing)     |
 | POST   | `/api/toggle`  | `{"enabled":true}`                | Enable/disable VPN and iptables routing             |
 | GET    | `/api/ip`      | —                                 | Current public IP through the active route          |
-| GET    | `/api/log`     | —                                 | Tail of the in-memory app log                       |
+| GET    | `/api/speed`   | —                                 | Live rates in bytes/s: `running`, `up`, `down`, `upTotal`, `downTotal` |
+| POST   | `/api/ping`    | `{"index":-1,"stream":true}`      | Latency probe over all servers (`index` ≥ 0 for a single one). `stream:true` returns NDJSON lines `{"i":3,"ms":124}` … `{"done":true}`; otherwise `{"pings":{...},"mode":"proxy"}` |
+| POST   | `/api/pingmode`| `{"mode":"proxy"}`                | Set ping mode: `proxy` (default, Happ-style GET via SOCKS) or `tcp` (plain dial) |
+| GET    | `/api/split`   | —                                 | Split tunnel config: `enabled`, `domains`, `ips`, resolved `bypass` CIDRs |
+| POST   | `/api/split`   | `{"enabled":true,"domains":["youtube.com"],"ips":["203.0.113.0/24"]}` | Validate + save split tunnel, resolve domains and rebuild iptables bypass rules immediately; `400` on bad domain/IP |
+| GET    | `/api/qr?text=...` | —                             | PNG QR code (320 px, Medium EC, `text` up to 2048 bytes); empty `text` → `400` |
+| GET    | `/api/log`     | —                                 | Tail of the in-memory app log (`app`) and `xray.log` (`xray`) |
 
 Examples:
 
@@ -352,6 +379,13 @@ curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/selec
   -H 'Content-Type: application/json' -d '{"selected":0}'
 curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/toggle" \
   -H 'Content-Type: application/json' -d '{"enabled":true}'
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" -X POST "http://$TV:18080/api/split" \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"domains":["youtube.com"],"ips":["203.0.113.0/24"]}'
+
+# Subscription QR as PNG
+curl -s --noproxy '*' -u "admin:$PANEL_PASS" --get --data-urlencode 'text=https://example.com/subscription' \
+  -o sub-qr.png "http://$TV:18080/api/qr"
 ```
 
 If your workstation uses an HTTP proxy, add `--noproxy '*'` to `curl` for LAN addresses.
@@ -398,7 +432,7 @@ Everything lives under `/opt/usr/home/owner/share/samxraytv/`:
 | `panel.session`      | Random HMAC secret for `samxray_auth` cookies, generated on first login (chmod 600) |
 | `probe.token`        | Tizen 4.x `X-Rootprobe-Token` secret (chmod 600)                   |
 | `probe.debug`        | Tizen 4.x debug flag; while present the `:18734` console listens   |
-| `state.json`         | `enabled`, `selected`, `subURL`, saved `subs[]` (url/title/updatedAt/servers) |
+| `state.json`         | `enabled`, `selected`, `subURL`, saved `subs[]` (url/title/updatedAt/servers), `pingMode`, `splitEnabled`, `splitDomains[]`, `splitIPs[]` |
 | `meta.json`          | Cached subscription metadata and parsed servers                    |
 | `config.json`        | Generated xray config                                              |
 | `xray.log`           | xray error log (level `warning`; file `access: none`)              |
