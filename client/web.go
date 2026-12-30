@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -465,7 +466,8 @@ func (a *App) handlePing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Index int `json:"index"`
+		Index  int  `json:"index"`
+		Stream bool `json:"stream"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&req)
 	a.mu.Lock()
@@ -480,13 +482,54 @@ func (a *App) handlePing(w http.ResponseWriter, r *http.Request) {
 			indexes = append(indexes, i)
 		}
 	}
+	if req.Stream {
+		a.handlePingStream(w, servers, indexes, mode)
+		return
+	}
 	var res map[string]int64
 	if mode == "proxy" {
-		res = pingServersViaProxy(servers, indexes)
+		res = pingServersViaProxy(servers, indexes, nil)
 	} else {
-		res = pingServersTCP(servers, indexes)
+		res = pingServersTCP(servers, indexes, nil)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pings": res, "mode": mode})
+}
+
+// handlePingStream writes one NDJSON object per server as soon as its probe
+// finishes, so the panel can paint each latency without waiting for the rest.
+func (a *App) handlePingStream(w http.ResponseWriter, servers []Server, indexes []int, mode string) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		var res map[string]int64
+		if mode == "proxy" {
+			res = pingServersViaProxy(servers, indexes, nil)
+		} else {
+			res = pingServersTCP(servers, indexes, nil)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"pings": res, "mode": mode})
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	var mu sync.Mutex
+	enc := json.NewEncoder(w)
+	emit := func(idx int, ms int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = enc.Encode(map[string]any{"i": idx, "ms": ms})
+		fl.Flush()
+	}
+	if mode == "proxy" {
+		pingServersViaProxy(servers, indexes, emit)
+	} else {
+		pingServersTCP(servers, indexes, emit)
+	}
+	mu.Lock()
+	_ = enc.Encode(map[string]any{"done": true})
+	fl.Flush()
+	mu.Unlock()
 }
 
 func (a *App) handlePingMode(w http.ResponseWriter, r *http.Request) {
@@ -1722,15 +1765,32 @@ pre {
   var ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10.2 10.8v5.4M13.8 10.8v5.4"/></svg>';
 
   function latBadge(idx, order) {
-    if (pingBusy) {
-      var d = Math.round((order || 0) * 22);
-      return '<span class="lat-dots" style="--d:' + d + 'ms" aria-label="' + esc(t('ping_aria')) + '"><i></i><i></i><i></i></span>';
-    }
     var v = pings[idx];
-    if (v === undefined) return '';
-    if (v < 0) return '<span class="lat bad" title="' + esc(t('title_none')) + '">' + esc(t('ping_timeout')) + '</span>';
+    if (v === undefined) {
+      if (!pingBusy) return '';
+      var d = Math.round((order || 0) * 22);
+      return '<span class="lat-dots" data-ping-idx="' + idx + '" style="--d:' + d + 'ms" aria-label="' + esc(t('ping_aria')) + '"><i></i><i></i><i></i></span>';
+    }
+    if (v < 0) return '<span class="lat bad" data-ping-idx="' + idx + '" title="' + esc(t('title_none')) + '">' + esc(t('ping_timeout')) + '</span>';
     var cls = v < 120 ? 'ok' : (v < 350 ? 'mid' : 'bad');
-    return '<span class="lat ' + cls + '">' + v + ' ms</span>';
+    return '<span class="lat ' + cls + '" data-ping-idx="' + idx + '">' + v + ' ms</span>';
+  }
+
+  function updatePing(idx) {
+    var el = document.querySelector('[data-ping-idx="' + idx + '"]');
+    if (!el) return;
+    var tmp = document.createElement('span');
+    tmp.innerHTML = latBadge(idx);
+    if (tmp.firstChild) el.parentNode.replaceChild(tmp.firstChild, el);
+  }
+
+  function consumePingLine(line) {
+    var obj;
+    try { obj = JSON.parse(line); } catch (e) { return; }
+    if (obj && obj.i !== undefined) {
+      pings[obj.i] = obj.ms;
+      updatePing(obj.i);
+    }
   }
 
   function pingAll() {
@@ -1738,15 +1798,48 @@ pre {
     if (!S || !(S.servers && S.servers.length)) return;
     pingBusy = true;
     pings = {};
-    renderServers();
-    api('/api/ping', { index: -1 }).then(function (r) {
-      pings = (r && r.pings) || {};
-    }).catch(function () {
-      pings = {};
-    }).then(function () {
+    if (currentTab === 'servers') renderServers();
+    var finish = function () {
       pingBusy = false;
       if (currentTab === 'servers') renderServers();
-    });
+    };
+    fetch('/api/ping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: -1, stream: true })
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error('ping ' + resp.status);
+      if (!resp.body || !resp.body.getReader || !window.TextDecoder) {
+        return resp.text().then(function (txt) {
+          var lines = txt.split('\n');
+          for (var i = 0; i < lines.length; i++) {
+            if (lines[i].trim()) consumePingLine(lines[i]);
+          }
+        });
+      }
+      var reader = resp.body.getReader();
+      var dec = new TextDecoder();
+      var buf = '';
+      var pump = function () {
+        return reader.read().then(function (chunk) {
+          if (chunk.done) {
+            if (buf.trim()) consumePingLine(buf);
+            return;
+          }
+          buf += dec.decode(chunk.value, { stream: true });
+          var nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            var line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) consumePingLine(line);
+          }
+          return pump();
+        });
+      };
+      return pump();
+    }).catch(function () {
+      pings = {};
+    }).then(finish);
   }
 
   var collapsedGroups = {};

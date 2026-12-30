@@ -21,11 +21,11 @@ var pingURL = "https://www.gstatic.com/generate_204"
 
 // proxyPingTimeout bounds one probe attempt (HTTP GET through a temporary
 // loopback SOCKS inbound). Tests may lower it.
-var proxyPingTimeout = 5 * time.Second
+var proxyPingTimeout = 4 * time.Second
 
 // proxyPingConcurrency caps how many loopback SOCKS probes run at once. The TV
 // is a weak ARM box; each probe holds a transport through the same xray core.
-var proxyPingConcurrency = 6
+var proxyPingConcurrency = 32
 
 func normalizePingMode(m string) string {
 	if m == "proxy" {
@@ -34,11 +34,21 @@ func normalizePingMode(m string) string {
 	return "tcp"
 }
 
-func pingServersTCP(servers []Server, indexes []int) map[string]int64 {
+// pingServersTCP probes each server with a direct TCP dial and reports each
+// result through emit as soon as it lands (emit may be nil).
+func pingServersTCP(servers []Server, indexes []int, emit func(int, int64)) map[string]int64 {
 	res := make(map[string]int64, len(indexes))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 16)
+	sem := make(chan struct{}, 32)
+	report := func(idx int, ms int64) {
+		mu.Lock()
+		res[strconv.Itoa(idx)] = ms
+		mu.Unlock()
+		if emit != nil {
+			emit(idx, ms)
+		}
+	}
 	for _, idx := range indexes {
 		if idx < 0 || idx >= len(servers) {
 			continue
@@ -58,9 +68,7 @@ func pingServersTCP(servers []Server, indexes []int) map[string]int64 {
 				}
 				_ = conn.Close()
 			}
-			mu.Lock()
-			res[strconv.Itoa(idx)] = ms
-			mu.Unlock()
+			report(idx, ms)
 		}(idx, servers[idx])
 	}
 	wg.Wait()
@@ -104,7 +112,13 @@ func pingOneViaSocks(socksAddr string) int64 {
 		start := time.Now()
 		resp, gerr := client.Get(pingURL)
 		if gerr != nil {
+			took := time.Since(start)
 			transport.CloseIdleConnections()
+			// A fast failure (refused/invalid) can be retried; a full timeout
+			// means the node is down and a second 4s wait helps nobody.
+			if took > time.Second {
+				break
+			}
 			continue
 		}
 		elapsed := time.Since(start).Milliseconds()
@@ -115,9 +129,8 @@ func pingOneViaSocks(socksAddr string) int64 {
 			if elapsed < 1 {
 				elapsed = 1
 			}
-			if best < 0 || elapsed < best {
-				best = elapsed
-			}
+			best = elapsed
+			break
 		}
 	}
 	return best
@@ -126,7 +139,7 @@ func pingOneViaSocks(socksAddr string) int64 {
 // pingServersViaProxy boots one temporary xray instance containing a loopback
 // SOCKS inbound per server bound by routing rules to that server's outbound.
 // Each probe then measures real "via proxy" latency to pingURL.
-func pingServersViaProxy(servers []Server, indexes []int) map[string]int64 {
+func pingServersViaProxy(servers []Server, indexes []int, emit func(int, int64)) map[string]int64 {
 	res := make(map[string]int64, len(indexes))
 	inbounds := make([]map[string]any, 0, len(indexes))
 	outbounds := make([]map[string]any, 0, len(indexes))
@@ -205,6 +218,9 @@ func pingServersViaProxy(servers []Server, indexes []int) map[string]int64 {
 			mu.Lock()
 			res[strconv.Itoa(p.idx)] = ms
 			mu.Unlock()
+			if emit != nil {
+				emit(p.idx, ms)
+			}
 		}(p)
 	}
 	wg.Wait()
