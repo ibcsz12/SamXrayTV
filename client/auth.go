@@ -165,6 +165,8 @@ var authPageTmpl = template.Must(template.New("auth").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
 <title>SamXrayTV — Вход</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
 <style>
 :root { color-scheme: dark; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -172,8 +174,8 @@ html, body { height: 100%; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; background: #0d1117; color: #e6edf3; display: flex; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; padding: 20px 14px calc(20px + env(safe-area-inset-bottom)); background-image: radial-gradient(1200px 500px at 50% -10%, rgba(56,139,253,.10), transparent 60%); }
 .card { width: 100%; max-width: 380px; background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 28px 22px 22px; box-shadow: 0 18px 50px rgba(0,0,0,.45); }
 .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
-.logo { width: 42px; height: 42px; border-radius: 11px; background: #21262d; border: 1px solid #30363d; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
-.logo svg { width: 22px; height: 22px; }
+.logo { width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.logo img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 12px rgba(88,166,255,.3)); }
 h1 { font-size: 20px; margin: 0 0 2px; letter-spacing: .3px; }
 .sub { color: #8b949e; font-size: 12.5px; }
 .title { font-size: 13px; color: #8b949e; margin: 0 0 14px; }
@@ -196,11 +198,7 @@ button.submit:active { background: #1f7a32; }
 <main class="card">
   <div class="brand">
     <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="4" y="10" width="16" height="10" rx="2.5"></rect>
-        <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
-        <circle cx="12" cy="15" r="1.4" fill="#58a6ff" stroke="none"></circle>
-      </svg>
+      <img src="/icon.png" alt="">
     </div>
     <div>
       <h1>SamXrayTV</h1>

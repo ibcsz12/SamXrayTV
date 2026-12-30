@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,9 @@ import (
 
 	"golang.org/x/net/proxy"
 )
+
+//go:embed icon.png
+var iconPNG []byte
 
 type serverView struct {
 	Index    int    `json:"index"`
@@ -88,6 +92,7 @@ func (a *App) routes() *http.ServeMux {
 	// /healthz is intentionally unauthenticated and carries no state: the TV
 	// watchdog, service.js and the installer poll it to see if the app is up.
 	mux.HandleFunc("/healthz", a.handleHealthz)
+	mux.HandleFunc("/icon.png", a.handleIcon)
 	mux.HandleFunc("/auth", a.handleAuthPage)
 	mux.HandleFunc("/auth/logout", a.handleLogout)
 	mux.HandleFunc("/", a.withAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +111,16 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/ip", a.withAuth(a.handleIP))
 	mux.HandleFunc("/api/log", a.withAuth(a.handleLog))
 	return mux
+}
+
+func (a *App) handleIcon(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(iconPNG)
 }
 
 func (a *App) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -360,6 +375,8 @@ const indexHTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1117">
 <title>SamXrayTV — VLESS клиент</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
 <style>
 :root {
   color-scheme: dark;
@@ -410,11 +427,9 @@ button { cursor: pointer; }
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand-mark {
-  width: 36px; height: 36px; border-radius: 11px; flex: 0 0 auto;
-  display: grid; place-items: center;
-  background: linear-gradient(145deg, #1f6feb, #388bfd 55%, #58a6ff);
-  box-shadow: 0 0 22px rgba(56, 139, 253, .38), inset 0 1px 0 rgba(255, 255, 255, .25);
-  font-weight: 800; font-size: 19px; color: #fff; letter-spacing: -.5px;
+  width: 42px; height: 42px; flex: 0 0 auto;
+  display: block; object-fit: contain;
+  filter: drop-shadow(0 0 12px rgba(88, 166, 255, .35));
 }
 .brand-name { font-weight: 700; font-size: 17px; letter-spacing: .2px; line-height: 1.15; }
 .brand-sub { font-size: 10px; color: var(--dim); letter-spacing: 1.6px; text-transform: uppercase; }
@@ -500,7 +515,8 @@ button { cursor: pointer; }
 .card-title { font-weight: 700; font-size: 14px; margin-bottom: 6px; letter-spacing: .2px; }
 
 /* home */
-.home-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 26px; align-items: start; }
+#view-home { min-height: calc(100vh - 200px); min-height: calc(100dvh - 200px); display: flex; flex-direction: column; justify-content: center; }
+.home-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 26px; align-items: center; width: 100%; max-width: 940px; margin: 0 auto; }
 .power-col { display: flex; flex-direction: column; align-items: center; padding-top: 6px; }
 .power-wrap { position: relative; width: 210px; height: 210px; display: grid; place-items: center; margin: 6px 0 14px; }
 .power-ring {
@@ -676,6 +692,7 @@ pre {
 .err { color: var(--red); font-size: 12.5px; margin-top: 10px; white-space: pre-wrap; }
 
 @media (max-width: 900px) {
+  #view-home { min-height: 0; }
   .home-grid { grid-template-columns: 1fr; gap: 18px; }
   .power-col { padding-top: 0; }
   .settings-grid { grid-template-columns: 1fr; }
@@ -708,7 +725,7 @@ pre {
 <body data-state="off">
 <header class="top">
   <div class="brand">
-    <div class="brand-mark">S</div>
+    <img class="brand-mark" src="/icon.png" alt="SamXrayTV">
     <div>
       <div class="brand-name">SamXrayTV</div>
       <div class="brand-sub">VLESS · Tizen</div>
