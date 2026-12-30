@@ -68,7 +68,7 @@ func clearIPTables() {
 	}
 }
 
-func applyIPTables(serverIPs []string) error {
+func applyIPTables(serverIPs []string, bypassIPs []string) error {
 	clearIPTables()
 	bin := iptablesBin()
 	if _, err := runCmd(bin, "-t", "nat", "-N", natChain); err != nil {
@@ -82,6 +82,11 @@ func applyIPTables(serverIPs []string) error {
 		{"-d", "169.254.0.0/16", "-j", "RETURN"},
 		{"-d", "224.0.0.0/4", "-j", "RETURN"},
 		{"-d", "255.255.255.255/32", "-j", "RETURN"},
+	}
+	// Split-tunnel destinations leave before the REDIRECT rules. The TV kernel
+	// lacks xt_owner/xt_mark, so domains are pre-resolved into these CIDRs.
+	for _, cidr := range bypassIPs {
+		natRules = append(natRules, []string{"-d", cidr, "-j", "RETURN"})
 	}
 	for _, ip := range serverIPs {
 		natRules = append(natRules, []string{"-d", ip + "/32", "-j", "RETURN"})

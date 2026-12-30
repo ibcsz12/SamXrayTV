@@ -3,6 +3,7 @@ module github.com/ibcsz12/SamXrayTV/client
 go 1.27
 
 require (
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/xtls/xray-core v1.260327.1-0.20261222153708-cb0b20ee851d
 	golang.org/x/net v0.65.0
 )

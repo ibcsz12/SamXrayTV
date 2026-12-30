@@ -52,6 +52,9 @@ type statusResp struct {
 	LastError string       `json:"lastError,omitempty"`
 	Iptables  bool         `json:"iptables"`
 	PingMode  string       `json:"pingMode"`
+	SplitEnabled bool     `json:"splitEnabled"`
+	SplitDomains []string `json:"splitDomains"`
+	SplitIPs     []string `json:"splitIPs"`
 }
 
 func (a *App) statusLocked() statusResp {
@@ -71,6 +74,9 @@ func (a *App) statusLocked() statusResp {
 		LastError: a.lastErr,
 		Iptables:  !a.noIptables,
 		PingMode:  normalizePingMode(a.state.PingMode),
+		SplitEnabled: a.state.SplitEnabled,
+		SplitDomains: append([]string{}, a.state.SplitDomains...),
+		SplitIPs:     append([]string{}, a.state.SplitIPs...),
 		Subs:      append([]SavedSub{}, a.state.Subs...),
 	}
 	if a.inst != nil && a.startedAt > 0 {
@@ -119,6 +125,8 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/ip", a.withAuth(a.handleIP))
 	mux.HandleFunc("/api/ping", a.withAuth(a.handlePing))
 	mux.HandleFunc("/api/pingmode", a.withAuth(a.handlePingMode))
+	mux.HandleFunc("/api/split", a.withAuth(a.handleSplit))
+	mux.HandleFunc("/api/qr", a.withAuth(a.handleQR))
 	mux.HandleFunc("/api/log", a.withAuth(a.handleLog))
 	return mux
 }
@@ -917,7 +925,14 @@ select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 
 .subtitle { font-weight: 600; overflow-wrap: anywhere; }
 .suburl { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; margin-top: 2px; }
 .submeta { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.subactions { display: flex; gap: 8px; flex: 0 0 auto; }
+.subactions { display: flex; gap: 8px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+.split-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.split-fields label { display: block; font-size: 12.5px; color: var(--muted); }
+.split-fields textarea { min-height: 96px; margin-top: 6px; }
+.split-msg { font-size: 12.5px; color: var(--muted); }
+.qr-box { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 12px; }
+.qr-box img { width: 280px; height: 280px; max-width: 100%; background: #fff; border-radius: 12px; padding: 10px; }
+.qr-url { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; text-align: center; }
 .kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); }
 .kv:last-of-type { border-bottom: 0; }
 .kv strong { color: var(--text); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
@@ -1115,6 +1130,31 @@ pre {
         </div>
       </div>
 
+      <div class="card wide">
+        <div class="lang-row">
+          <div class="lang-info">
+            <div class="card-title" data-i18n="settings_split_title">Split tunnel</div>
+            <div class="muted small" data-i18n="settings_split_desc">Домены и IP-адреса, которые идут напрямую, минуя VPN. Домены резолвятся в IP и обновляются каждые 5 минут; применяется при включённом VPN.</div>
+          </div>
+          <label class="row" style="gap:8px;flex-wrap:nowrap">
+            <input type="checkbox" id="splitEnabled" style="width:auto;margin:0">
+            <span class="small" data-i18n="settings_split_enable">Включить</span>
+          </label>
+        </div>
+        <div class="split-fields">
+          <label><span data-i18n="settings_split_domains">Домены (по одному на строку)</span>
+            <textarea id="splitDomains" rows="4" placeholder="youtube.com&#10;netflix.com&#10;*.example.com" spellcheck="false" data-i18n-placeholder="settings_split_domains_ph"></textarea>
+          </label>
+          <label><span data-i18n="settings_split_ips">IP-адреса и подсети (CIDR)</span>
+            <textarea id="splitIPs" rows="4" placeholder="203.0.113.7&#10;198.51.100.0/24" spellcheck="false" data-i18n-placeholder="settings_split_ips_ph"></textarea>
+          </label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button type="button" class="btn btn-primary btn-sm" id="splitSave" data-i18n="btn_save">Сохранить</button>
+          <span class="split-msg" id="splitMsg"></span>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title" data-i18n="settings_connection">Соединение</div>
         <div class="kv"><span>VPN</span><strong id="setVpn">—</strong></div>
@@ -1158,7 +1198,22 @@ pre {
     <div id="modalErr" class="err"></div>
     <div class="row" style="margin-top:14px">
       <button type="button" class="btn btn-primary" id="modalAdd" data-i18n="modal_load">Загрузить</button>
+      <button type="button" class="btn btn-ghost" id="modalQr" data-i18n="btn_qr">QR</button>
       <button type="button" class="btn btn-ghost" id="modalCancel" data-i18n="modal_cancel">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<div id="qrModal" class="modal" hidden>
+  <div class="modal-card card" role="dialog" aria-modal="true" aria-label="QR" data-i18n-aria="qr_title">
+    <div class="modal-head">
+      <div class="card-title" style="margin:0" data-i18n="qr_title">QR-код подписки</div>
+      <button type="button" class="icon-btn" id="qrClose" aria-label="Закрыть" data-i18n-aria="modal_close">×</button>
+    </div>
+    <div class="muted small" data-i18n="qr_desc">Отсканируйте камерой телефона или в приложении-клиенте.</div>
+    <div class="qr-box">
+      <img id="qrImg" alt="QR">
+      <div class="qr-url" id="qrUrl"></div>
     </div>
   </div>
 </div>
@@ -1238,6 +1293,19 @@ pre {
       settings_logout: 'Выйти из панели',
       settings_ping_title: 'Пинг',
       settings_ping_desc: 'Через прокси (GET) — GET https://www.gstatic.com/generate_204 через каждый сервер, keep-alive выключен, повтор только при быстрой ошибке; режим по умолчанию, как в Happ. TCP — прямое TCP-подключение к серверу.',
+      settings_split_title: 'Split tunnel',
+      settings_split_desc: 'Домены и IP-адреса, которые идут напрямую, минуя VPN. Домены резолвятся в IP и обновляются каждые 5 минут; применяется при включённом VPN.',
+      settings_split_enable: 'Включить',
+      settings_split_domains: 'Домены (по одному на строку)',
+      settings_split_ips: 'IP-адреса и подсети (CIDR)',
+      settings_split_domains_ph: 'youtube.com\nnetflix.com',
+      settings_split_ips_ph: '203.0.113.7\n198.51.100.0/24',
+      btn_save: 'Сохранить',
+      split_saved: 'Сохранено',
+      btn_qr: 'QR',
+      qr_title: 'QR-код подписки',
+      qr_desc: 'Отсканируйте камерой телефона или в приложении-клиенте.',
+      qr_need_url: 'Сначала введите ссылку подписки.',
       ping_mode_tcp: 'TCP',
       ping_mode_proxy: 'Через прокси (GET)',
       settings_lang_title: 'Язык интерфейса',
@@ -1347,6 +1415,19 @@ pre {
       settings_logout: 'Cerrar sesión',
       settings_ping_title: 'Ping',
       settings_ping_desc: 'Vía proxy (GET) — GET a https://www.gstatic.com/generate_204 a través de cada servidor, keep-alive desactivado, reintento solo ante error rápido; modo por defecto, como en Happ. TCP — conexión TCP directa al servidor.',
+      settings_split_title: 'Split tunnel',
+      settings_split_desc: 'Dominios e IP que van directamente, sin pasar por la VPN. Los dominios se resuelven a IP y se actualizan cada 5 minutos; se aplica con la VPN activa.',
+      settings_split_enable: 'Activar',
+      settings_split_domains: 'Dominios (uno por línea)',
+      settings_split_ips: 'IP y subredes (CIDR)',
+      settings_split_domains_ph: 'youtube.com\nnetflix.com',
+      settings_split_ips_ph: '203.0.113.7\n198.51.100.0/24',
+      btn_save: 'Guardar',
+      split_saved: 'Guardado',
+      btn_qr: 'QR',
+      qr_title: 'Código QR de la suscripción',
+      qr_desc: 'Escanea con la cámara del teléfono o en la app cliente.',
+      qr_need_url: 'Introduce primero el enlace de la suscripción.',
       ping_mode_tcp: 'TCP',
       ping_mode_proxy: 'Vía proxy (GET)',
       settings_lang_title: 'Idioma de la interfaz',
@@ -1456,6 +1537,19 @@ pre {
       settings_logout: 'Log out of panel',
       settings_ping_title: 'Ping',
       settings_ping_desc: 'Via proxy (GET) — GET https://www.gstatic.com/generate_204 through each server, keep-alive disabled, retry only on a fast failure; default mode, like Happ. TCP — direct TCP connection to the server.',
+      settings_split_title: 'Split tunnel',
+      settings_split_desc: 'Domains and IPs that go direct, bypassing the VPN. Domains are resolved to IPs and refreshed every 5 minutes; applied while the VPN is on.',
+      settings_split_enable: 'Enable',
+      settings_split_domains: 'Domains (one per line)',
+      settings_split_ips: 'IPs and subnets (CIDR)',
+      settings_split_domains_ph: 'youtube.com\nnetflix.com',
+      settings_split_ips_ph: '203.0.113.7\n198.51.100.0/24',
+      btn_save: 'Save',
+      split_saved: 'Saved',
+      btn_qr: 'QR',
+      qr_title: 'Subscription QR code',
+      qr_desc: 'Scan with your phone camera or a client app.',
+      qr_need_url: 'Enter a subscription link first.',
       ping_mode_tcp: 'TCP',
       ping_mode_proxy: 'Via proxy (GET)',
       settings_lang_title: 'Interface language',
@@ -1767,6 +1861,7 @@ pre {
           '</div>' +
           '<div class="subactions">' +
             '<button type="button" class="btn btn-mini ' + (active ? 'btn-ghost' : 'btn-primary') + '" data-act="use" data-idx="' + i + '">' + esc(active ? t('btn_update') : t('btn_connect')) + '</button>' +
+            '<button type="button" class="btn btn-mini btn-ghost" data-act="qr" data-idx="' + i + '">' + esc(t('btn_qr')) + '</button>' +
             '<button type="button" class="btn btn-mini btn-danger" data-act="delete" data-idx="' + i + '">' + esc(t('btn_delete')) + '</button>' +
           '</div>' +
         '</div>';
@@ -1774,6 +1869,12 @@ pre {
     }
     var pm = $('pingModeSel');
     if (pm && document.activeElement !== pm) pm.value = S.pingMode || 'proxy';
+    var se = $('splitEnabled');
+    if (se) se.checked = !!S.splitEnabled;
+    var sd = $('splitDomains');
+    if (sd && document.activeElement !== sd) sd.value = (S.splitDomains || []).join('\n');
+    var si = $('splitIPs');
+    if (si && document.activeElement !== si) si.value = (S.splitIPs || []).join('\n');
     renderHomeExtras(S);
   }
 
@@ -2201,7 +2302,7 @@ pre {
   $('logClose').addEventListener('click', function () { $('logModal').hidden = true; });
   $('logModal').addEventListener('click', function (ev) { if (ev.target === this) this.hidden = true; });
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape') { $('modal').hidden = true; $('logModal').hidden = true; }
+    if (ev.key === 'Escape') { $('modal').hidden = true; $('logModal').hidden = true; $('qrModal').hidden = true; }
   });
 
   $('powerBtn').addEventListener('click', toggleVPN);
@@ -2263,8 +2364,63 @@ pre {
     var idx = parseInt(b.getAttribute('data-idx'), 10);
     var subs = (S && S.subs) ? S.subs : [];
     if (!subs[idx]) return;
-    if (b.getAttribute('data-act') === 'use') loadSub(subs[idx].url);
+    var act = b.getAttribute('data-act');
+    if (act === 'use') loadSub(subs[idx].url);
+    else if (act === 'qr') openQR(subs[idx].url);
     else deleteSub(subs[idx].url);
+  });
+
+  function openQR(text) {
+    text = String(text || '').trim();
+    if (!text) return false;
+    $('qrImg').src = '/api/qr?text=' + encodeURIComponent(text);
+    $('qrUrl').textContent = text;
+    $('qrModal').hidden = false;
+    return true;
+  }
+
+  $('modalQr').addEventListener('click', function () {
+    var text = modalMode === 'manual' ? $('modalLinks').value : $('modalUrl').value;
+    if (!openQR(text)) {
+      $('modalErr').textContent = t('qr_need_url');
+      return;
+    }
+    $('modalErr').textContent = '';
+  });
+  $('qrClose').addEventListener('click', function () { $('qrModal').hidden = true; });
+  $('qrModal').addEventListener('click', function (ev) { if (ev.target === this) this.hidden = true; });
+
+  $('splitSave').addEventListener('click', function () {
+    var btn = this;
+    var lines = function (id) {
+      return ($(id).value || '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) { return !!s; });
+    };
+    var msg = $('splitMsg');
+    btn.disabled = true;
+    msg.textContent = '…';
+    api('/api/split', {
+      enabled: $('splitEnabled').checked,
+      domains: lines('splitDomains'),
+      ips: lines('splitIPs')
+    }).then(function (r) {
+      if (r && r.error) {
+        msg.textContent = r.error;
+        return;
+      }
+      msg.textContent = t('split_saved');
+      if (S && r) {
+        S.splitEnabled = r.enabled;
+        S.splitDomains = r.domains || [];
+        S.splitIPs = r.ips || [];
+      }
+      if (typeof r.bypass !== 'undefined') {
+        msg.textContent = t('split_saved') + ' · ' + r.bypass.length;
+      }
+    }).catch(function (e) {
+      msg.textContent = t('err_request', { e: e });
+    }).then(function () {
+      btn.disabled = false;
+    });
   });
 
   applyLang(lang);

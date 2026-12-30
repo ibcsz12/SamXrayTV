@@ -13,11 +13,14 @@ import (
 )
 
 type State struct {
-	Enabled  bool       `json:"enabled"`
-	Selected int        `json:"selected"`
-	SubURL   string     `json:"subURL"`
-	Subs     []SavedSub `json:"subs,omitempty"`
-	PingMode string     `json:"pingMode,omitempty"`
+	Enabled      bool       `json:"enabled"`
+	Selected     int        `json:"selected"`
+	SubURL       string     `json:"subURL"`
+	Subs         []SavedSub `json:"subs,omitempty"`
+	PingMode     string     `json:"pingMode,omitempty"`
+	SplitEnabled bool       `json:"splitEnabled,omitempty"`
+	SplitDomains []string   `json:"splitDomains,omitempty"`
+	SplitIPs     []string   `json:"splitIPs,omitempty"`
 }
 
 // SavedSub is a subscription URL remembered by the panel so it can be
@@ -44,6 +47,7 @@ type App struct {
 	lastErr    string
 	log        *LogBuf
 	speed      speedMeter
+	splitBypass []string
 }
 
 func newApp(dir, listen string, noIpt bool) *App {
@@ -51,6 +55,7 @@ func newApp(dir, listen string, noIpt bool) *App {
 	a.state.Selected = -1
 	a.loadState()
 	a.loadMeta()
+	go a.splitLoop()
 	return a
 }
 
@@ -164,11 +169,16 @@ func (a *App) startVPNLocked() error {
 	}
 	a.inst = inst
 	if !a.noIptables {
-		if err := applyIPTables(serverIPs(a.meta.Servers)); err != nil {
+		var bypass []string
+		if a.state.SplitEnabled {
+			bypass = resolveBypass(a.state.SplitDomains, a.state.SplitIPs)
+		}
+		if err := applyIPTables(serverIPs(a.meta.Servers), bypass); err != nil {
 			_ = inst.Close()
 			a.inst = nil
 			return fmt.Errorf("iptables: %w", err)
 		}
+		a.splitBypass = bypass
 	}
 	a.startedAt = time.Now().Unix()
 	a.state.Enabled = true
