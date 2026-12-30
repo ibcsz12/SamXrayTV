@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -109,6 +111,7 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/select", a.withAuth(a.handleSelect))
 	mux.HandleFunc("/api/toggle", a.withAuth(a.handleToggle))
 	mux.HandleFunc("/api/ip", a.withAuth(a.handleIP))
+	mux.HandleFunc("/api/ping", a.withAuth(a.handlePing))
 	mux.HandleFunc("/api/log", a.withAuth(a.handleLog))
 	return mux
 }
@@ -346,6 +349,59 @@ func checkProxyIP() (string, error) {
 	return strings.TrimSpace(string(body)), nil
 }
 
+func (a *App) handlePing(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	var req struct {
+		Index int `json:"index"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&req)
+	a.mu.Lock()
+	servers := append([]Server(nil), a.meta.Servers...)
+	a.mu.Unlock()
+	type job struct {
+		idx int
+		srv Server
+	}
+	jobs := make([]job, 0, len(servers))
+	if req.Index >= 0 && req.Index < len(servers) {
+		jobs = append(jobs, job{req.Index, servers[req.Index]})
+	} else if req.Index < 0 {
+		for i, s := range servers {
+			jobs = append(jobs, job{i, s})
+		}
+	}
+	res := make(map[string]int64, len(jobs))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			start := time.Now()
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort(j.srv.Address, strconv.Itoa(j.srv.Port)), 1500*time.Millisecond)
+			ms := int64(-1)
+			if err == nil {
+				ms = time.Since(start).Milliseconds()
+				if ms < 1 {
+					ms = 1
+				}
+				_ = conn.Close()
+			}
+			mu.Lock()
+			res[strconv.Itoa(j.idx)] = ms
+			mu.Unlock()
+		}(j)
+	}
+	wg.Wait()
+	writeJSON(w, http.StatusOK, map[string]any{"pings": res})
+}
+
 func (a *App) handleLog(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	appLines := a.log.Tail(120)
@@ -444,7 +500,7 @@ button { cursor: pointer; }
 .tab:hover { color: var(--text); background: rgba(255, 255, 255, .04); }
 .tab.on { color: var(--accent-2); background: var(--accent-soft); }
 .tab.on::after {
-  content: ""; position: absolute; left: 16px; right: 16px; bottom: -13px; height: 2px;
+  content: ""; position: absolute; left: 16px; right: 16px; bottom: -6px; height: 2px;
   border-radius: 2px; background: var(--accent); box-shadow: 0 0 12px var(--accent);
 }
 .nav-badge {
@@ -490,6 +546,15 @@ button { cursor: pointer; }
 .btn-danger { background: var(--red-soft); border-color: rgba(248, 81, 73, .45); color: #ff8b82; }
 .btn-danger:hover { background: rgba(248, 81, 73, .22); border-color: rgba(248, 81, 73, .7); }
 .btn-mini { padding: 6px 10px; font-size: 12.5px; border-radius: 8px; }
+.btn-icon { width: 34px; height: 34px; padding: 0; border-radius: 9px; }
+.btn-icon svg { width: 17px; height: 17px; display: block; }
+.btn-icon.spinning svg { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.lat { flex: 0 0 auto; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted); white-space: nowrap; }
+.lat.ok { color: var(--green); border-color: rgba(63,185,80,.35); background: var(--green-soft); }
+.lat.mid { color: var(--amber); border-color: rgba(210,153,34,.35); background: rgba(210,153,34,.10); }
+.lat.bad { color: #ff8b82; border-color: rgba(248,81,73,.35); background: var(--red-soft); }
+.lat.wait { color: var(--accent-2); border-color: rgba(56,139,253,.35); background: var(--accent-soft); }
 .icon-btn {
   width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line);
   background: var(--card-2); color: var(--muted); font-size: 20px; line-height: 1;
@@ -822,7 +887,9 @@ pre {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="srvSearch" type="text" placeholder="Поиск по серверам и подпискам" autocomplete="off">
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="btnRefresh2">Обновить</button>
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" id="btnRefresh2" title="Обновить" aria-label="Обновить">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
       </div>
     </div>
     <div id="serverGroups" class="groups"></div>
@@ -897,6 +964,9 @@ pre {
   var currentTab = 'home';
   var lastIp = '';
   var busy = false;
+  var pings = {};
+  var pingBusy = false;
+  var pingFor = '';
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -987,6 +1057,8 @@ pre {
 
   function render(st) {
     S = st;
+    var sig = (st.subURL || '') + '|' + ((st.servers || []).length) + '|' + (st.updatedAt || '');
+    if (sig !== pingFor) { pings = {}; pingFor = sig; }
     var running = !!st.running;
     var waiting = !running && !!st.enabled;
     var mode = running ? 'on' : (waiting ? 'wait' : 'off');
@@ -1087,6 +1159,35 @@ pre {
     renderHomeExtras(S);
   }
 
+  var ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+  var ICON_PING = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 18.5a9 9 0 1 1 14.2 0"/><path d="m12 14 4.2-5.2"/><circle cx="12" cy="14" r="1.6" fill="currentColor" stroke="none"/><path d="M5.2 13.8h1.2M18.8 13.8h-1.2M8 9.3l.9.9M16 9.3l-.9.9M12 7.2v1.3"/></svg>';
+  var ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10.2 10.8v5.4M13.8 10.8v5.4"/></svg>';
+
+  function latBadge(idx) {
+    var v = pings[idx];
+    if (v === undefined && !pingBusy) return '';
+    if (v === undefined) return '<span class="lat wait">…</span>';
+    if (v < 0) return '<span class="lat bad" title="Нет ответа">timeout</span>';
+    var cls = v < 120 ? 'ok' : (v < 350 ? 'mid' : 'bad');
+    return '<span class="lat ' + cls + '">' + v + ' ms</span>';
+  }
+
+  function pingAll() {
+    if (pingBusy) return;
+    if (!S || !(S.servers && S.servers.length)) return;
+    pingBusy = true;
+    pings = {};
+    renderServers();
+    api('/api/ping', { index: -1 }).then(function (r) {
+      pings = (r && r.pings) || {};
+    }).catch(function () {
+      pings = {};
+    }).then(function () {
+      pingBusy = false;
+      if (currentTab === 'servers') renderServers();
+    });
+  }
+
   function renderServers() {
     if (!S) return;
     var q = ($('srvSearch').value || '').trim().toLowerCase();
@@ -1138,6 +1239,7 @@ pre {
                 (srv.security ? '<span class="chip sec">' + esc(srv.security.toUpperCase()) + '</span>' : '') +
                 '<span class="mono">' + esc(srv.address) + ':' + srv.port + '</span></span>' +
               '</span>' +
+              latBadge(srv.index) +
               (isSel ? '<span class="srv-check">✓</span>' : '<span class="srv-arrow">›</span>') +
             '</button>'
           );
@@ -1157,11 +1259,12 @@ pre {
       if (grp.updatedAt) meta.push('обновлено ' + fmtDateTime(grp.updatedAt));
       var actions = '';
       if (grp.active) {
-        actions = '<button type="button" class="btn btn-ghost btn-mini" data-gact="refresh" data-url="' + esc(grp.url) + '">Обновить</button>' +
-                  '<button type="button" class="btn btn-danger btn-mini" data-gact="delete" data-url="' + esc(grp.url) + '">Удалить</button>';
+        actions = '<button type="button" class="btn btn-ghost btn-mini btn-icon' + (pingBusy ? ' spinning' : '') + '" data-gact="refresh" data-url="' + esc(grp.url) + '" title="Обновить" aria-label="Обновить">' + ICON_REFRESH + '</button>' +
+                  '<button type="button" class="btn btn-violet btn-mini btn-icon" data-gact="ping" data-url="' + esc(grp.url) + '" title="Пинг" aria-label="Пинг" ' + (pingBusy ? 'disabled' : '') + '>' + ICON_PING + '</button>' +
+                  '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="Удалить" aria-label="Удалить">' + ICON_TRASH + '</button>';
       } else {
         actions = '<button type="button" class="btn btn-primary btn-mini" data-gact="use" data-url="' + esc(grp.url) + '">Подключить</button>' +
-                  '<button type="button" class="btn btn-danger btn-mini" data-gact="delete" data-url="' + esc(grp.url) + '">Удалить</button>';
+                  '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="Удалить" aria-label="Удалить">' + ICON_TRASH + '</button>';
       }
       html.push(
         '<div class="group' + (grp.active ? ' active' : '') + '">' +
@@ -1327,6 +1430,7 @@ pre {
       var act = gb.getAttribute('data-gact');
       var url = gb.getAttribute('data-url');
       if (act === 'use' || act === 'refresh') loadSub(url);
+      else if (act === 'ping') pingAll();
       else if (act === 'delete') deleteSub(url);
       return;
     }
