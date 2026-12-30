@@ -36,6 +36,7 @@ type App struct {
 	mu         sync.Mutex
 	authMu     sync.Mutex
 	authSecret []byte
+	startedAt  int64
 	state      State
 	meta       SubMeta
 	inst       *core.Instance
@@ -167,6 +168,7 @@ func (a *App) startVPNLocked() error {
 			return fmt.Errorf("iptables: %w", err)
 		}
 	}
+	a.startedAt = time.Now().Unix()
 	a.state.Enabled = true
 	a.state.SubURL = a.meta.URL
 	a.lastErr = ""
@@ -183,6 +185,7 @@ func (a *App) stopVPNLocked() {
 		_ = a.inst.Close()
 		a.inst = nil
 	}
+	a.startedAt = 0
 	a.state.Enabled = false
 	a.saveStateLocked()
 	a.log.Logf("VPN выключен")
