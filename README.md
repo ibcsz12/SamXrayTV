@@ -65,8 +65,6 @@ The Tizen 6.0 route depends on the firmware still allowing `archive-root` throug
 
 ## 🖼 Screenshots
 
-![SamXrayTV web panel — live demo](./media/panel-demo.gif)
-
 | Home (live speed) | Servers |
 |-------------------|---------|
 | ![Home](./media/screens/01-home.png) | ![Servers](./media/screens/02-servers.png) |
