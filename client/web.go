@@ -556,15 +556,15 @@ button { cursor: pointer; }
 .lat.bad { color: #ff8b82; border-color: rgba(248,81,73,.35); background: var(--red-soft); }
 .lat.wait { color: var(--accent-2); border-color: rgba(56,139,253,.35); background: var(--accent-soft); }
 .lat-dots { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; width: 34px; opacity: 0; animation: latIn .2s ease forwards; animation-delay: var(--d, 0ms); }
-.lat-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-2); display: block; opacity: .35; animation: dotJump 1.9s infinite; animation-delay: var(--d, 0ms); }
-.lat-dots i:nth-child(2) { animation-delay: calc(var(--d, 0ms) + 300ms); }
-.lat-dots i:nth-child(3) { animation-delay: calc(var(--d, 0ms) + 600ms); }
+.lat-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-2); display: block; opacity: .35; animation: dotJump 2.65s infinite; animation-delay: var(--d, 0ms); }
+.lat-dots i:nth-child(2) { animation-delay: calc(var(--d, 0ms) + 550ms); }
+.lat-dots i:nth-child(3) { animation-delay: calc(var(--d, 0ms) + 1100ms); }
 @keyframes latIn { to { opacity: 1; } }
 @keyframes dotJump {
   0% { transform: translateY(0); opacity: .35; }
-  4% { transform: translateY(-5px); opacity: 1; }
-  8% { transform: translateY(0); opacity: .35; }
-  16%, 100% { transform: translateY(0); opacity: .35; }
+  8% { transform: translateY(-5px); opacity: 1; }
+  16% { transform: translateY(0); opacity: .35; }
+  21%, 100% { transform: translateY(0); opacity: .35; }
 }
 .icon-btn {
   width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line);
@@ -698,6 +698,10 @@ input[type="url"], input[type="text"], input:not([type]) {
 }
 input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 253, .16); }
 input::placeholder { color: var(--dim); }
+select { background: var(--bg-deep); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; font: inherit; font-size: 14px; outline: none; cursor: pointer; min-width: 160px; }
+select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 253, .16); }
+.lang-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.lang-row .lang-info { min-width: 0; flex: 1 1 240px; }
 .groups { display: flex; flex-direction: column; gap: 18px; }
 .group { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: rgba(13, 17, 23, .35); }
 .group-head {
@@ -807,24 +811,24 @@ pre {
       <div class="brand-sub">VLESS · Tizen</div>
     </div>
   </div>
-  <nav class="tabs" aria-label="Разделы">
+  <nav class="tabs" aria-label="Разделы" data-i18n-aria="nav_sections">
     <button class="tab on" data-tab="home">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>
-      Главная
+      <span data-i18n="tab_home">Главная</span>
     </button>
     <button class="tab" data-tab="servers">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>
-      Серверы <span class="nav-badge" id="srvCount">0</span>
+      <span data-i18n="tab_servers">Серверы</span> <span class="nav-badge" id="srvCount">0</span>
     </button>
     <button class="tab" data-tab="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9.9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-      Настройки
+      <span data-i18n="tab_settings">Настройки</span>
     </button>
   </nav>
   <div class="top-right">
     <div id="pill" class="pill"><span class="pill-dot"></span><span id="pillText">Disconnected</span></div>
-    <button type="button" class="btn btn-ghost btn-sm" id="btnLogOpen" title="Журнал">Журнал</button>
-    <button type="button" class="btn btn-primary btn-sm" id="btnAdd">+ Добавить</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="btnLogOpen" title="Журнал" data-i18n="btn_log" data-i18n-title="btn_log">Журнал</button>
+    <button type="button" class="btn btn-primary btn-sm" id="btnAdd" data-i18n="btn_add">+ Добавить</button>
   </div>
 </header>
 
@@ -836,22 +840,22 @@ pre {
       <div class="power-col">
         <div class="power-wrap">
           <div class="power-ring"></div>
-          <button type="button" id="powerBtn" class="power" aria-label="Включить или выключить VPN">
+          <button type="button" id="powerBtn" class="power" aria-label="Включить или выключить VPN" data-i18n-aria="power_aria">
             <svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
           </button>
         </div>
         <div id="stateBig" class="state-big">Disconnected</div>
         <div id="stateHint" class="state-hint">Нажмите для подключения</div>
         <div class="power-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="btnRefresh">↻ Refresh</button>
-          <button type="button" class="btn btn-violet btn-sm" id="btnPing">Проверить IP</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnRefresh"><span data-i18n="btn_refresh">↻ Refresh</span></button>
+          <button type="button" class="btn btn-violet btn-sm" id="btnPing" data-i18n="btn_check_ip">Проверить IP</button>
         </div>
         <div id="ipLine" class="ip-line"></div>
       </div>
 
       <div class="home-main">
-        <div id="serverCard" class="card server-pick" role="button" tabindex="0" aria-label="Выбрать сервер">
-          <div class="pick-head"><span>Выберите сервер</span><span class="chev">›</span></div>
+        <div id="serverCard" class="card server-pick" role="button" tabindex="0" aria-label="Выбрать сервер" data-i18n-aria="pick_head">
+          <div class="pick-head"><span data-i18n="pick_head">Выберите сервер</span><span class="chev">›</span></div>
           <div class="pick-body">
             <div id="pickFlag" class="flag">🌐</div>
             <div class="pick-info">
@@ -859,7 +863,7 @@ pre {
               <div id="pickProto" class="pick-proto"></div>
               <div id="pickAddr" class="pick-addr"></div>
             </div>
-            <div id="pickAuto" class="auto-badge" hidden>Авто</div>
+            <div id="pickAuto" class="auto-badge" hidden data-i18n="pick_auto_badge">Авто</div>
           </div>
         </div>
 
@@ -867,17 +871,17 @@ pre {
           <div class="card stat">
             <div class="stat-ico up">↑</div>
             <div id="statUp" class="stat-val">0 B</div>
-            <div class="stat-label">Отправлено</div>
+            <div class="stat-label" data-i18n="stat_up">Отправлено</div>
           </div>
           <div class="card stat">
             <div class="stat-ico clock">◔</div>
             <div id="statTime" class="stat-val">—</div>
-            <div class="stat-label">В сети</div>
+            <div class="stat-label" data-i18n="stat_time">В сети</div>
           </div>
           <div class="card stat">
             <div class="stat-ico down">↓</div>
             <div id="statDown" class="stat-val">0 B</div>
-            <div class="stat-label">Получено</div>
+            <div class="stat-label" data-i18n="stat_down">Получено</div>
           </div>
         </div>
 
@@ -890,15 +894,15 @@ pre {
   <section id="view-servers" class="view" hidden>
     <div class="view-head">
       <div>
-        <h1>Серверы</h1>
+        <h1 data-i18n="tab_servers">Серверы</h1>
         <div id="serversSummary" class="muted small">—</div>
       </div>
       <div class="server-tools">
         <div class="search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="srvSearch" type="text" placeholder="Поиск по серверам и подпискам" autocomplete="off">
+          <input id="srvSearch" type="text" placeholder="Поиск по серверам и подпискам" autocomplete="off" data-i18n-placeholder="search_placeholder">
         </div>
-        <button type="button" class="btn btn-ghost btn-sm btn-icon" id="btnRefresh2" title="Обновить" aria-label="Обновить">
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" id="btnRefresh2" title="Обновить" aria-label="Обновить" data-i18n-title="title_refresh" data-i18n-aria="title_refresh">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
         </button>
       </div>
@@ -907,31 +911,45 @@ pre {
   </section>
 
   <section id="view-settings" class="view" hidden>
-    <h1>Настройки</h1>
-    <div class="muted small">Подписки, диагностика и журнал панели</div>
+    <h1 data-i18n="tab_settings">Настройки</h1>
+    <div class="muted small" data-i18n="settings_subtitle">Подписки, диагностика и журнал панели</div>
     <div class="settings-grid">
       <div class="card wide">
-        <div class="card-title">Сохранённые подписки</div>
-        <div class="muted small" style="margin-bottom:10px">Новую подписку добавьте кнопкой «+ Добавить» в шапке.</div>
+        <div class="card-title" data-i18n="settings_saved_subs">Сохранённые подписки</div>
+        <div class="muted small" style="margin-bottom:10px" data-i18n="settings_add_hint">Новую подписку добавьте кнопкой «+ Добавить» в шапке.</div>
         <div id="subList"></div>
       </div>
 
-      <div class="card">
-        <div class="card-title">Соединение</div>
-        <div class="kv"><span>VPN</span><strong id="setVpn">—</strong></div>
-        <div class="kv"><span>Сервер</span><strong id="setSrv">—</strong></div>
-        <div class="kv"><span>Перехват iptables</span><strong id="setIpt">—</strong></div>
-        <div class="kv"><span>Внешний IP</span><strong id="setIp">—</strong></div>
-        <div class="row" style="margin-top:12px">
-          <button type="button" class="btn btn-ghost btn-sm" id="btnIp2">Проверить IP</button>
+      <div class="card wide">
+        <div class="lang-row">
+          <div class="lang-info">
+            <div class="card-title" data-i18n="settings_lang_title">Язык интерфейса</div>
+            <div class="muted small" data-i18n="settings_lang_desc">Выберите язык веб-панели. По умолчанию — русский.</div>
+          </div>
+          <select id="langSel" aria-label="Язык интерфейса">
+            <option value="ru">Русский</option>
+            <option value="es">Español</option>
+            <option value="en">English</option>
+          </select>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">Сессия</div>
-        <div class="muted small">Веб-панель SamXrayTV на порту 18080. Выход завершает только браузерную сессию — VPN продолжает работать.</div>
+        <div class="card-title" data-i18n="settings_connection">Соединение</div>
+        <div class="kv"><span>VPN</span><strong id="setVpn">—</strong></div>
+        <div class="kv"><span data-i18n="kv_server">Сервер</span><strong id="setSrv">—</strong></div>
+        <div class="kv"><span data-i18n="kv_iptables">Перехват iptables</span><strong id="setIpt">—</strong></div>
+        <div class="kv"><span data-i18n="kv_external_ip">Внешний IP</span><strong id="setIp">—</strong></div>
+        <div class="row" style="margin-top:12px">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnIp2" data-i18n="btn_check_ip">Проверить IP</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-i18n="settings_session">Сессия</div>
+        <div class="muted small" data-i18n="settings_session_desc">Веб-панель SamXrayTV на порту 18080. Выход завершает только браузерную сессию — VPN продолжает работать.</div>
         <form method="post" action="/auth/logout" style="margin-top:14px">
-          <button type="submit" class="btn btn-danger btn-sm">Выйти из панели</button>
+          <button type="submit" class="btn btn-danger btn-sm" data-i18n="settings_logout">Выйти из панели</button>
         </form>
       </div>
     </div>
@@ -939,31 +957,31 @@ pre {
 </main>
 
 <div id="modal" class="modal" hidden>
-  <div class="modal-card card" role="dialog" aria-modal="true" aria-label="Новая подписка">
+  <div class="modal-card card" role="dialog" aria-modal="true" aria-label="Новая подписка" data-i18n-aria="modal_new_sub">
     <div class="modal-head">
-      <div class="card-title" style="margin:0">Новая подписка</div>
-      <button type="button" class="icon-btn" id="modalClose" aria-label="Закрыть">×</button>
+      <div class="card-title" style="margin:0" data-i18n="modal_new_sub">Новая подписка</div>
+      <button type="button" class="icon-btn" id="modalClose" aria-label="Закрыть" data-i18n-aria="modal_close">×</button>
     </div>
-    <div class="muted small">Вставьте ссылку на подписку — панель скачает список VLESS-серверов.</div>
+    <div class="muted small" data-i18n="modal_sub_desc">Вставьте ссылку на подписку — панель скачает список VLESS-серверов.</div>
     <input id="modalUrl" type="url" placeholder="https://..." autocomplete="off">
     <div id="modalErr" class="err"></div>
     <div class="row" style="margin-top:14px">
-      <button type="button" class="btn btn-primary" id="modalAdd">Загрузить</button>
-      <button type="button" class="btn btn-ghost" id="modalCancel">Отмена</button>
+      <button type="button" class="btn btn-primary" id="modalAdd" data-i18n="modal_load">Загрузить</button>
+      <button type="button" class="btn btn-ghost" id="modalCancel" data-i18n="modal_cancel">Отмена</button>
     </div>
   </div>
 </div>
 
 <div id="logModal" class="modal" hidden>
-  <div class="modal-card card log-modal-card" role="dialog" aria-modal="true" aria-label="Журнал">
+  <div class="modal-card card log-modal-card" role="dialog" aria-modal="true" aria-label="Журнал" data-i18n-aria="log_title">
     <div class="modal-head">
-      <div class="card-title" style="margin:0">Журнал</div>
-      <button type="button" class="icon-btn" id="logClose" aria-label="Закрыть">×</button>
+      <div class="card-title" style="margin:0" data-i18n="log_title">Журнал</div>
+      <button type="button" class="icon-btn" id="logClose" aria-label="Закрыть" data-i18n-aria="modal_close">×</button>
     </div>
-    <div class="muted small">Последние записи панели и Xray</div>
+    <div class="muted small" data-i18n="log_desc">Последние записи панели и Xray</div>
     <pre id="logBox">—</pre>
     <div class="row" style="margin-top:12px">
-      <button type="button" class="btn btn-ghost btn-sm" id="btnLog">Обновить журнал</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnLog" data-i18n="log_refresh">Обновить журнал</button>
     </div>
   </div>
 </div>
@@ -971,6 +989,332 @@ pre {
 <script>
 (function () {
   'use strict';
+  var LANGS = ['ru', 'es', 'en'];
+  var LOCALES = { ru: 'ru-RU', es: 'es-ES', en: 'en-US' };
+  var I18N = {
+    ru: {
+      title_page: 'SamXrayTV — VLESS клиент',
+      nav_sections: 'Разделы',
+      tab_home: 'Главная',
+      tab_servers: 'Серверы',
+      tab_settings: 'Настройки',
+      btn_log: 'Журнал',
+      btn_add: '+ Добавить',
+      status_connected: 'Подключено',
+      status_connecting: 'Подключение…',
+      status_disconnected: 'Отключено',
+      status_offline: 'Нет связи',
+      status_offline_pill: 'Офлайн',
+      hint_connected: 'VPN активен · {srv}',
+      hint_connecting: 'Подключение к серверу…',
+      hint_click: 'Нажмите для подключения',
+      hint_no_sub: 'Сначала добавьте подписку',
+      power_off_title: 'Включить VPN',
+      power_on_title: 'Выключить VPN',
+      power_aria: 'Включить или выключить VPN',
+      btn_refresh: '↻ Обновить',
+      btn_check_ip: 'Проверить IP',
+      pick_head: 'Выберите сервер',
+      pick_auto_badge: 'Авто',
+      pick_auto_chip: 'АВТО',
+      chip_best_ping: 'BEST PING',
+      pick_no_sub: 'Подписка не загружена',
+      pick_auto_addr: 'лучший сервер по задержке',
+      pick_add_link: 'Добавьте ссылку на подписку',
+      stat_up: 'Отправлено',
+      stat_time: 'В сети',
+      stat_down: 'Получено',
+      traffic_limit_title: 'Лимит трафика: {v}',
+      strip_servers: 'серверов: {n}',
+      strip_until: 'до {d}',
+      strip_updated: 'обновлено {d}',
+      strip_traffic: 'трафик {used} / {total}',
+      strip_no_sub: 'Подписка не загружена',
+      ip_external: 'Внешний IP: {ip}',
+      banner_no_sub: 'Подписка не загружена. Нажмите «+ Добавить» и вставьте ссылку на подписку VLESS.',
+      banner_error: 'Ошибка: {err}',
+      iptables_on: 'включён',
+      iptables_off: 'выключен',
+      settings_subtitle: 'Подписки, диагностика и журнал панели',
+      settings_saved_subs: 'Сохранённые подписки',
+      settings_add_hint: 'Новую подписку добавьте кнопкой «+ Добавить» в шапке.',
+      settings_connection: 'Соединение',
+      kv_server: 'Сервер',
+      kv_iptables: 'Перехват iptables',
+      kv_external_ip: 'Внешний IP',
+      settings_session: 'Сессия',
+      settings_session_desc: 'Веб-панель SamXrayTV на порту 18080. Выход завершает только браузерную сессию — VPN продолжает работать.',
+      settings_logout: 'Выйти из панели',
+      settings_lang_title: 'Язык интерфейса',
+      settings_lang_desc: 'Выберите язык веб-панели. По умолчанию — русский.',
+      settings_no_subs: 'Сохранённых подписок пока нет — добавьте первую выше.',
+      badge_active: 'активна',
+      btn_update: 'Обновить',
+      btn_connect: 'Подключить',
+      btn_delete: 'Удалить',
+      sub_servers: 'серверов: {n}',
+      sub_updated: 'обновлено {d}',
+      meta_servers: '{n} серверов',
+      active_sub: 'Активная подписка',
+      auto_server_name: 'Авто — лучший пинг',
+      auto_server_desc: 'Выбирает лучший сервер подписки',
+      inactive_sub_many: 'Подключите подписку, чтобы увидеть {n} серверов.',
+      inactive_sub_one: 'Подключите подписку, чтобы увидеть её серверы.',
+      empty_search: 'Ничего не найдено по запросу «{q}»',
+      empty_no_subs: 'Подписок пока нет — нажмите «+ Добавить».',
+      servers_summary: 'Серверов: {n} · подписок: {m}',
+      servers_found: ' · найдено: {k}',
+      search_placeholder: 'Поиск по серверам и подпискам',
+      title_refresh: 'Обновить',
+      title_ping: 'Пинг',
+      title_delete: 'Удалить',
+      title_none: 'Нет ответа',
+      ping_aria: 'Пинг…',
+      ping_timeout: 'таймаут',
+      modal_new_sub: 'Новая подписка',
+      modal_close: 'Закрыть',
+      modal_sub_desc: 'Вставьте ссылку на подписку — панель скачает список VLESS-серверов.',
+      modal_loading: 'Загрузка…',
+      modal_load: 'Загрузить',
+      modal_cancel: 'Отмена',
+      log_title: 'Журнал',
+      log_desc: 'Последние записи панели и Xray',
+      log_refresh: 'Обновить журнал',
+      log_loading: 'загрузка…',
+      confirm_delete: 'Удалить подписку?\n{url}',
+      err_request: 'Ошибка запроса: {e}',
+      err_prefix: 'Ошибка: {e}',
+      ip_checking: 'проверка…',
+      ip_error: 'Ошибка: {e}',
+      ip_unknown: 'неизвестно',
+      ip_check_error: 'Ошибка проверки IP',
+      ip_error_short: 'ошибка',
+      offline_hint: 'панель не отвечает'
+    },
+    es: {
+      title_page: 'SamXrayTV — cliente VLESS',
+      nav_sections: 'Secciones',
+      tab_home: 'Inicio',
+      tab_servers: 'Servidores',
+      tab_settings: 'Ajustes',
+      btn_log: 'Registro',
+      btn_add: '+ Añadir',
+      status_connected: 'Conectado',
+      status_connecting: 'Conectando…',
+      status_disconnected: 'Desconectado',
+      status_offline: 'Sin conexión',
+      status_offline_pill: 'Sin conexión',
+      hint_connected: 'VPN activa · {srv}',
+      hint_connecting: 'Conectando al servidor…',
+      hint_click: 'Pulsa para conectar',
+      hint_no_sub: 'Primero añade una suscripción',
+      power_off_title: 'Activar VPN',
+      power_on_title: 'Desactivar VPN',
+      power_aria: 'Activar o desactivar VPN',
+      btn_refresh: '↻ Actualizar',
+      btn_check_ip: 'Comprobar IP',
+      pick_head: 'Elige un servidor',
+      pick_auto_badge: 'Auto',
+      pick_auto_chip: 'AUTO',
+      chip_best_ping: 'BEST PING',
+      pick_no_sub: 'Suscripción no cargada',
+      pick_auto_addr: 'mejor servidor por latencia',
+      pick_add_link: 'Añade un enlace de suscripción',
+      stat_up: 'Subida',
+      stat_time: 'En línea',
+      stat_down: 'Descarga',
+      traffic_limit_title: 'Límite de tráfico: {v}',
+      strip_servers: 'servidores: {n}',
+      strip_until: 'hasta {d}',
+      strip_updated: 'actualizado {d}',
+      strip_traffic: 'tráfico {used} / {total}',
+      strip_no_sub: 'Suscripción no cargada',
+      ip_external: 'IP externa: {ip}',
+      banner_no_sub: 'Suscripción no cargada. Pulsa «+ Añadir» e inserta el enlace de suscripción VLESS.',
+      banner_error: 'Error: {err}',
+      iptables_on: 'activado',
+      iptables_off: 'desactivado',
+      settings_subtitle: 'Suscripciones, diagnóstico y registro del panel',
+      settings_saved_subs: 'Suscripciones guardadas',
+      settings_add_hint: 'Añade una nueva suscripción con el botón «+ Añadir» de la cabecera.',
+      settings_connection: 'Conexión',
+      kv_server: 'Servidor',
+      kv_iptables: 'Interceptación iptables',
+      kv_external_ip: 'IP externa',
+      settings_session: 'Sesión',
+      settings_session_desc: 'Panel web SamXrayTV en el puerto 18080. Cerrar sesión solo finaliza la sesión del navegador — la VPN sigue activa.',
+      settings_logout: 'Cerrar sesión',
+      settings_lang_title: 'Idioma de la interfaz',
+      settings_lang_desc: 'Elige el idioma del panel web. Por defecto: ruso.',
+      settings_no_subs: 'Aún no hay suscripciones guardadas — añade la primera arriba.',
+      badge_active: 'activa',
+      btn_update: 'Actualizar',
+      btn_connect: 'Conectar',
+      btn_delete: 'Eliminar',
+      sub_servers: 'servidores: {n}',
+      sub_updated: 'actualizado {d}',
+      meta_servers: '{n} servidores',
+      active_sub: 'Suscripción activa',
+      auto_server_name: 'Auto — mejor ping',
+      auto_server_desc: 'Elige el mejor servidor de la suscripción',
+      inactive_sub_many: 'Conecta la suscripción para ver {n} servidores.',
+      inactive_sub_one: 'Conecta la suscripción para ver sus servidores.',
+      empty_search: 'Nada encontrado para «{q}»',
+      empty_no_subs: 'Aún no hay suscripciones — pulsa «+ Añadir».',
+      servers_summary: 'Servidores: {n} · suscripciones: {m}',
+      servers_found: ' · encontrados: {k}',
+      search_placeholder: 'Buscar servidores y suscripciones',
+      title_refresh: 'Actualizar',
+      title_ping: 'Ping',
+      title_delete: 'Eliminar',
+      title_none: 'Sin respuesta',
+      ping_aria: 'Ping…',
+      ping_timeout: 'timeout',
+      modal_new_sub: 'Nueva suscripción',
+      modal_close: 'Cerrar',
+      modal_sub_desc: 'Pega el enlace de suscripción — el panel descargará la lista de servidores VLESS.',
+      modal_loading: 'Cargando…',
+      modal_load: 'Cargar',
+      modal_cancel: 'Cancelar',
+      log_title: 'Registro',
+      log_desc: 'Últimas entradas del panel y Xray',
+      log_refresh: 'Actualizar registro',
+      log_loading: 'cargando…',
+      confirm_delete: '¿Eliminar la suscripción?\n{url}',
+      err_request: 'Error de solicitud: {e}',
+      err_prefix: 'Error: {e}',
+      ip_checking: 'comprobando…',
+      ip_error: 'Error: {e}',
+      ip_unknown: 'desconocido',
+      ip_check_error: 'Error al comprobar la IP',
+      ip_error_short: 'error',
+      offline_hint: 'el panel no responde'
+    },
+    en: {
+      title_page: 'SamXrayTV — VLESS client',
+      nav_sections: 'Sections',
+      tab_home: 'Home',
+      tab_servers: 'Servers',
+      tab_settings: 'Settings',
+      btn_log: 'Log',
+      btn_add: '+ Add',
+      status_connected: 'Connected',
+      status_connecting: 'Connecting…',
+      status_disconnected: 'Disconnected',
+      status_offline: 'No connection',
+      status_offline_pill: 'Offline',
+      hint_connected: 'VPN active · {srv}',
+      hint_connecting: 'Connecting to server…',
+      hint_click: 'Tap to connect',
+      hint_no_sub: 'Add a subscription first',
+      power_off_title: 'Turn VPN on',
+      power_on_title: 'Turn VPN off',
+      power_aria: 'Turn VPN on or off',
+      btn_refresh: '↻ Refresh',
+      btn_check_ip: 'Check IP',
+      pick_head: 'Choose a server',
+      pick_auto_badge: 'Auto',
+      pick_auto_chip: 'AUTO',
+      chip_best_ping: 'BEST PING',
+      pick_no_sub: 'No subscription loaded',
+      pick_auto_addr: 'best server by latency',
+      pick_add_link: 'Add a subscription link',
+      stat_up: 'Upload',
+      stat_time: 'Time online',
+      stat_down: 'Download',
+      traffic_limit_title: 'Traffic limit: {v}',
+      strip_servers: 'servers: {n}',
+      strip_until: 'until {d}',
+      strip_updated: 'updated {d}',
+      strip_traffic: 'traffic {used} / {total}',
+      strip_no_sub: 'No subscription loaded',
+      ip_external: 'External IP: {ip}',
+      banner_no_sub: 'No subscription loaded. Press «+ Add» and paste a VLESS subscription link.',
+      banner_error: 'Error: {err}',
+      iptables_on: 'enabled',
+      iptables_off: 'disabled',
+      settings_subtitle: 'Subscriptions, diagnostics and panel log',
+      settings_saved_subs: 'Saved subscriptions',
+      settings_add_hint: 'Add a new subscription with the «+ Add» button in the header.',
+      settings_connection: 'Connection',
+      kv_server: 'Server',
+      kv_iptables: 'iptables interception',
+      kv_external_ip: 'External IP',
+      settings_session: 'Session',
+      settings_session_desc: 'SamXrayTV web panel on port 18080. Logging out ends only the browser session — the VPN keeps running.',
+      settings_logout: 'Log out of panel',
+      settings_lang_title: 'Interface language',
+      settings_lang_desc: 'Choose the web panel language. Default is Russian.',
+      settings_no_subs: 'No saved subscriptions yet — add the first one above.',
+      badge_active: 'active',
+      btn_update: 'Update',
+      btn_connect: 'Connect',
+      btn_delete: 'Delete',
+      sub_servers: 'servers: {n}',
+      sub_updated: 'updated {d}',
+      meta_servers: '{n} servers',
+      active_sub: 'Active subscription',
+      auto_server_name: 'Auto — best ping',
+      auto_server_desc: 'Picks the best server in the subscription',
+      inactive_sub_many: 'Connect the subscription to see {n} servers.',
+      inactive_sub_one: 'Connect the subscription to see its servers.',
+      empty_search: 'Nothing found for «{q}»',
+      empty_no_subs: 'No subscriptions yet — press «+ Add».',
+      servers_summary: 'Servers: {n} · subscriptions: {m}',
+      servers_found: ' · found: {k}',
+      search_placeholder: 'Search servers and subscriptions',
+      title_refresh: 'Refresh',
+      title_ping: 'Ping',
+      title_delete: 'Delete',
+      title_none: 'No response',
+      ping_aria: 'Ping…',
+      ping_timeout: 'timeout',
+      modal_new_sub: 'New subscription',
+      modal_close: 'Close',
+      modal_sub_desc: 'Paste the subscription link — the panel will download the VLESS server list.',
+      modal_loading: 'Loading…',
+      modal_load: 'Load',
+      modal_cancel: 'Cancel',
+      log_title: 'Log',
+      log_desc: 'Latest panel and Xray entries',
+      log_refresh: 'Refresh log',
+      log_loading: 'loading…',
+      confirm_delete: 'Delete subscription?\n{url}',
+      err_request: 'Request error: {e}',
+      err_prefix: 'Error: {e}',
+      ip_checking: 'checking…',
+      ip_error: 'Error: {e}',
+      ip_unknown: 'unknown',
+      ip_check_error: 'IP check failed',
+      ip_error_short: 'error',
+      offline_hint: 'panel is not responding'
+    }
+  };
+
+  function readLang() {
+    var saved = 'ru';
+    try {
+      var v = localStorage.getItem('samxray_lang');
+      if (v && LANGS.indexOf(v) >= 0) saved = v;
+    } catch (e) {}
+    return saved;
+  }
+  var lang = readLang();
+
+  function t(k, vars) {
+    var d = I18N[lang] || I18N.ru;
+    var s = d[k];
+    if (s == null) s = I18N.ru[k];
+    if (s == null) s = k;
+    if (vars) {
+      s = s.replace(/\{(\w+)\}/g, function (m, name) {
+        return vars[name] != null ? String(vars[name]) : m;
+      });
+    }
+    return s;
+  }
+  function loc() { return LOCALES[lang] || 'ru-RU'; }
+
   var S = null;
   var currentTab = 'home';
   var lastIp = '';
@@ -1001,11 +1345,11 @@ pre {
   }
   function fmtDate(ts) {
     if (!ts) return '';
-    try { return new Date(ts * 1000).toLocaleDateString('ru-RU'); } catch (e) { return ''; }
+    try { return new Date(ts * 1000).toLocaleDateString(loc()); } catch (e) { return ''; }
   }
   function fmtDateTime(ts) {
     if (!ts) return '';
-    try { return new Date(ts * 1000).toLocaleString('ru-RU'); } catch (e) { return ''; }
+    try { return new Date(ts * 1000).toLocaleString(loc()); } catch (e) { return ''; }
   }
   function flagOf(name) {
     var cps = Array.from(String(name || ''));
@@ -1032,10 +1376,6 @@ pre {
     if (s.security) parts.push('<span class="chip sec">' + esc(s.security.toUpperCase()) + '</span>');
     return parts.join('');
   }
-  function protoText(s) {
-    if (!s) return '';
-    return 'VLESS · ' + (s.type || 'tcp').toUpperCase() + (s.security ? ' · ' + s.security.toUpperCase() : '');
-  }
   function selectedServer() {
     if (!S || S.selected < 0 || !S.servers) return null;
     for (var i = 0; i < S.servers.length; i++) if (S.servers[i].index === S.selected) return S.servers[i];
@@ -1043,7 +1383,7 @@ pre {
   }
   function serverLabel() {
     var s = selectedServer();
-    return s ? cleanName(s.name) : 'Авто — лучший пинг';
+    return s ? cleanName(s.name) : t('auto_server_name');
   }
   function api(path, body) {
     var opt = { method: 'GET', headers: {} };
@@ -1053,6 +1393,25 @@ pre {
       opt.body = JSON.stringify(body);
     }
     return fetch(path, opt).then(function (r) { return r.json(); });
+  }
+
+  function applyLang(next) {
+    if (LANGS.indexOf(next) < 0) next = 'ru';
+    lang = next;
+    try { localStorage.setItem('samxray_lang', lang); } catch (e) {}
+    document.documentElement.lang = lang;
+    document.title = t('title_page');
+    var nodes = document.querySelectorAll('[data-i18n]');
+    for (var i = 0; i < nodes.length; i++) nodes[i].textContent = t(nodes[i].getAttribute('data-i18n'));
+    var ph = document.querySelectorAll('[data-i18n-placeholder]');
+    for (var j = 0; j < ph.length; j++) ph[j].setAttribute('placeholder', t(ph[j].getAttribute('data-i18n-placeholder')));
+    var tt = document.querySelectorAll('[data-i18n-title]');
+    for (var k = 0; k < tt.length; k++) tt[k].setAttribute('title', t(tt[k].getAttribute('data-i18n-title')));
+    var ar = document.querySelectorAll('[data-i18n-aria]');
+    for (var a = 0; a < ar.length; a++) ar[a].setAttribute('aria-label', t(ar[a].getAttribute('data-i18n-aria')));
+    var sel = $('langSel');
+    if (sel) sel.value = lang;
+    if (S) render(S);
   }
 
   function showTab(name) {
@@ -1077,37 +1436,38 @@ pre {
 
     var pill = $('pill');
     pill.className = 'pill ' + (running ? 'on' : (waiting ? 'wait' : ''));
-    $('pillText').textContent = running ? 'Connected' : (waiting ? 'Connecting…' : 'Disconnected');
-    $('stateBig').textContent = running ? 'Connected' : (waiting ? 'Connecting…' : 'Disconnected');
-    $('stateHint').textContent = running ? 'VPN активен · ' + serverLabel()
-      : (waiting ? 'Подключение к серверу…'
-      : ((st.servers && st.servers.length) ? 'Нажмите для подключения' : 'Сначала добавьте подписку'));
+    var statusText = running ? t('status_connected') : (waiting ? t('status_connecting') : t('status_disconnected'));
+    $('pillText').textContent = statusText;
+    $('stateBig').textContent = statusText;
+    $('stateHint').textContent = running ? t('hint_connected', { srv: serverLabel() })
+      : (waiting ? t('hint_connecting')
+      : ((st.servers && st.servers.length) ? t('hint_click') : t('hint_no_sub')));
 
     var power = $('powerBtn');
     power.disabled = busy || waiting || !(st.servers && st.servers.length) && !running && !st.enabled;
-    power.title = running ? 'Выключить VPN' : 'Включить VPN';
+    power.title = running ? t('power_on_title') : t('power_off_title');
 
     var sel = selectedServer();
     $('pickFlag').textContent = sel ? flagOf(sel.name) : (st.servers && st.servers.length ? '🚀' : '🌐');
-    $('pickName').textContent = st.servers && st.servers.length ? serverLabel() : 'Подписка не загружена';
-    $('pickProto').innerHTML = sel ? protoChips(sel) : (st.servers && st.servers.length ? '<span class="chip">АВТО</span><span class="chip type">BEST PING</span>' : '');
-    $('pickAddr').textContent = sel ? (sel.address + ':' + sel.port) : (st.servers && st.servers.length ? 'лучший сервер по задержке' : 'Добавьте ссылку на подписку');
+    $('pickName').textContent = st.servers && st.servers.length ? serverLabel() : t('pick_no_sub');
+    $('pickProto').innerHTML = sel ? protoChips(sel) : (st.servers && st.servers.length ? '<span class="chip">' + esc(t('pick_auto_chip')) + '</span><span class="chip type">' + esc(t('chip_best_ping')) + '</span>' : '');
+    $('pickAddr').textContent = sel ? (sel.address + ':' + sel.port) : (st.servers && st.servers.length ? t('pick_auto_addr') : t('pick_add_link'));
     $('pickAuto').hidden = !!sel || !(st.servers && st.servers.length);
 
     $('statUp').textContent = fmtBytes(st.upload || 0);
     $('statDown').textContent = fmtBytes(st.download || 0);
     var down = $('statDown');
-    down.title = st.total ? ('Лимит трафика: ' + fmtBytes(st.total)) : '';
+    down.title = st.total ? t('traffic_limit_title', { v: fmtBytes(st.total) }) : '';
     $('statTime').textContent = running ? fmtDur(st.uptime) : '—';
 
     var strip = [];
     if (st.title) strip.push('<strong>' + esc(st.title) + '</strong>');
-    strip.push('<span>серверов: ' + ((st.servers || []).length) + '</span>');
-    if (st.expire) strip.push('<span>до ' + esc(fmtDate(st.expire)) + '</span>');
-    if (st.updatedAt) strip.push('<span>обновлено ' + esc(fmtDateTime(st.updatedAt)) + '</span>');
-    if (st.total) strip.push('<span>трафик ' + esc(fmtBytes((st.upload || 0) + (st.download || 0))) + ' / ' + esc(fmtBytes(st.total)) + '</span>');
+    strip.push('<span>' + esc(t('strip_servers', { n: (st.servers || []).length })) + '</span>');
+    if (st.expire) strip.push('<span>' + esc(t('strip_until', { d: fmtDate(st.expire) })) + '</span>');
+    if (st.updatedAt) strip.push('<span>' + esc(t('strip_updated', { d: fmtDateTime(st.updatedAt) })) + '</span>');
+    if (st.total) strip.push('<span>' + esc(t('strip_traffic', { used: fmtBytes((st.upload || 0) + (st.download || 0)), total: fmtBytes(st.total) })) + '</span>');
     if (st.announce) strip.push('<div class="announce">' + esc(st.announce) + '</div>');
-    $('subStrip').innerHTML = strip.length ? strip.join('') : '<span class="muted">Подписка не загружена</span>';
+    $('subStrip').innerHTML = strip.length ? strip.join('') : '<span class="muted">' + esc(t('strip_no_sub')) + '</span>';
 
     var err = $('errBox');
     if (st.lastError) { err.hidden = false; err.textContent = st.lastError; } else { err.hidden = true; }
@@ -1115,16 +1475,16 @@ pre {
     var banner = $('banner');
     if (!(st.servers && st.servers.length)) {
       banner.hidden = false;
-      banner.textContent = 'Подписка не загружена. Нажмите «+ Добавить» и вставьте ссылку на подписку VLESS.';
+      banner.textContent = t('banner_no_sub');
     } else if (st.lastError) {
       banner.hidden = false;
-      banner.textContent = 'Ошибка: ' + st.lastError;
+      banner.textContent = t('banner_error', { err: st.lastError });
     } else {
       banner.hidden = true;
     }
 
     $('srvCount').textContent = String((st.servers || []).length);
-    if (lastIp) { $('ipLine').textContent = 'Внешний IP: ' + lastIp; $('setIp').textContent = lastIp; }
+    if (lastIp) { $('ipLine').textContent = t('ip_external', { ip: lastIp }); $('setIp').textContent = lastIp; }
 
     if (currentTab === 'servers') renderServers();
     if (currentTab === 'settings') renderSettings();
@@ -1132,14 +1492,13 @@ pre {
   }
 
   function renderHomeExtras(st) {
-    $('setVpn').textContent = st.running ? 'Connected' : (st.enabled ? 'Подключение…' : 'Disconnected');
+    $('setVpn').textContent = st.running ? t('status_connected') : (st.enabled ? t('status_connecting') : t('status_disconnected'));
     $('setSrv').textContent = serverLabel();
-    $('setIpt').textContent = st.iptables ? 'включён' : 'выключен';
+    $('setIpt').textContent = st.iptables ? t('iptables_on') : t('iptables_off');
   }
 
   function subLabel(s) {
-    var title = s.title || s.url;
-    return title;
+    return s.title || s.url;
   }
 
   function renderSettings() {
@@ -1147,22 +1506,22 @@ pre {
     var subs = S.subs || [];
     var list = $('subList');
     if (!subs.length) {
-      list.innerHTML = '<div class="empty">Сохранённых подписок пока нет — добавьте первую выше.</div>';
+      list.innerHTML = '<div class="empty">' + esc(t('settings_no_subs')) + '</div>';
     } else {
       list.innerHTML = subs.map(function (s, i) {
         var active = s.url === S.subURL;
         var parts = [];
-        if (s.servers) parts.push('серверов: ' + s.servers);
-        if (s.updatedAt) parts.push('обновлено ' + fmtDateTime(s.updatedAt));
+        if (s.servers) parts.push(t('sub_servers', { n: s.servers }));
+        if (s.updatedAt) parts.push(t('sub_updated', { d: fmtDateTime(s.updatedAt) }));
         return '<div class="subrow">' +
           '<div class="subinfo">' +
-            '<div class="subtitle">' + esc(subLabel(s)) + (active ? ' <span class="badge">активна</span>' : '') + '</div>' +
+            '<div class="subtitle">' + esc(subLabel(s)) + (active ? ' <span class="badge">' + esc(t('badge_active')) + '</span>' : '') + '</div>' +
             '<div class="suburl">' + esc(s.url) + '</div>' +
             (parts.length ? '<div class="submeta">' + esc(parts.join(' · ')) + '</div>' : '') +
           '</div>' +
           '<div class="subactions">' +
-            '<button type="button" class="btn btn-mini ' + (active ? 'btn-ghost' : 'btn-primary') + '" data-act="use" data-idx="' + i + '">' + (active ? 'Обновить' : 'Подключить') + '</button>' +
-            '<button type="button" class="btn btn-mini btn-danger" data-act="delete" data-idx="' + i + '">' + 'Удалить' + '</button>' +
+            '<button type="button" class="btn btn-mini ' + (active ? 'btn-ghost' : 'btn-primary') + '" data-act="use" data-idx="' + i + '">' + esc(active ? t('btn_update') : t('btn_connect')) + '</button>' +
+            '<button type="button" class="btn btn-mini btn-danger" data-act="delete" data-idx="' + i + '">' + esc(t('btn_delete')) + '</button>' +
           '</div>' +
         '</div>';
       }).join('');
@@ -1177,11 +1536,11 @@ pre {
   function latBadge(idx, order) {
     if (pingBusy) {
       var d = Math.round((order || 0) * 22);
-      return '<span class="lat-dots" style="--d:' + d + 'ms" aria-label="Пинг…"><i></i><i></i><i></i></span>';
+      return '<span class="lat-dots" style="--d:' + d + 'ms" aria-label="' + esc(t('ping_aria')) + '"><i></i><i></i><i></i></span>';
     }
     var v = pings[idx];
     if (v === undefined) return '';
-    if (v < 0) return '<span class="lat bad" title="Нет ответа">timeout</span>';
+    if (v < 0) return '<span class="lat bad" title="' + esc(t('title_none')) + '">' + esc(t('ping_timeout')) + '</span>';
     var cls = v < 120 ? 'ok' : (v < 350 ? 'mid' : 'bad');
     return '<span class="lat ' + cls + '">' + v + ' ms</span>';
   }
@@ -1214,7 +1573,7 @@ pre {
     }
     var groups = [];
     if (servers.length) {
-      groups.push({ url: activeURL, title: activeTitle || 'Активная подписка', servers: servers, active: true, updatedAt: S.updatedAt });
+      groups.push({ url: activeURL, title: activeTitle || t('active_sub'), servers: servers, active: true, updatedAt: S.updatedAt });
     }
     for (var i = 0; i < subs.length; i++) {
       if (subs[i].url === activeURL) continue;
@@ -1229,13 +1588,14 @@ pre {
       var rows = [];
       var rowOrder = 0;
       if (grp.active) {
-        if (!q || 'авто'.indexOf(q) >= 0 || titleMatch) {
+        var autoName = t('auto_server_name');
+        if (!q || autoName.toLowerCase().indexOf(q) >= 0 || 'авто'.indexOf(q) >= 0 || 'auto'.indexOf(q) >= 0 || titleMatch) {
           var autoSel = S.selected < 0;
           rows.push(
             '<button type="button" class="srv-row' + (autoSel ? ' sel' : '') + '" data-srv="-1">' +
               '<span class="flag sm">🚀</span>' +
-              '<span class="srv-main"><span class="srv-name">Авто — лучший пинг</span>' +
-              '<span class="srv-meta"><span>Выбирает лучший сервер подписки</span></span></span>' +
+              '<span class="srv-main"><span class="srv-name">' + esc(autoName) + '</span>' +
+              '<span class="srv-meta"><span>' + esc(t('auto_server_desc')) + '</span></span></span>' +
               (autoSel ? '<span class="srv-check">✓</span>' : '<span class="srv-arrow">›</span>') +
             '</button>'
           );
@@ -1261,31 +1621,30 @@ pre {
         }
       } else {
         if (q && !titleMatch) continue;
-        rows.push('<div class="srv-row inactive">Подключите подписку, чтобы увидеть ' + (grp.count ? (grp.count + ' серверов') : 'её серверы') + '.</div>');
+        rows.push('<div class="srv-row inactive">' + esc(grp.count ? t('inactive_sub_many', { n: grp.count }) : t('inactive_sub_one')) + '</div>');
       }
-      var visibleRows = grp.active ? rows.length > 0 : !!q === false || titleMatch;
       if (grp.active && rows.length === 0) continue;
       if (!grp.active && q && !titleMatch) continue;
       totalShown += grp.active ? rows.filter(function (r) { return r.indexOf('data-srv=') >= 0; }).length : (grp.count || 0);
       var meta = [];
       meta.push(grp.url);
-      if (grp.active) meta.push((grp.servers || []).length + ' серверов');
-      else if (grp.count) meta.push(grp.count + ' серверов');
-      if (grp.updatedAt) meta.push('обновлено ' + fmtDateTime(grp.updatedAt));
+      if (grp.active) meta.push(t('meta_servers', { n: (grp.servers || []).length }));
+      else if (grp.count) meta.push(t('meta_servers', { n: grp.count }));
+      if (grp.updatedAt) meta.push(t('sub_updated', { d: fmtDateTime(grp.updatedAt) }));
       var actions = '';
       if (grp.active) {
-        actions = '<button type="button" class="btn btn-ghost btn-mini btn-icon' + (pingBusy ? ' spinning' : '') + '" data-gact="refresh" data-url="' + esc(grp.url) + '" title="Обновить" aria-label="Обновить">' + ICON_REFRESH + '</button>' +
-                  '<button type="button" class="btn btn-violet btn-mini btn-icon" data-gact="ping" data-url="' + esc(grp.url) + '" title="Пинг" aria-label="Пинг" ' + (pingBusy ? 'disabled' : '') + '>' + ICON_PING + '</button>' +
-                  '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="Удалить" aria-label="Удалить">' + ICON_TRASH + '</button>';
+        actions = '<button type="button" class="btn btn-ghost btn-mini btn-icon' + (pingBusy ? ' spinning' : '') + '" data-gact="refresh" data-url="' + esc(grp.url) + '" title="' + esc(t('title_refresh')) + '" aria-label="' + esc(t('title_refresh')) + '">' + ICON_REFRESH + '</button>' +
+                  '<button type="button" class="btn btn-violet btn-mini btn-icon" data-gact="ping" data-url="' + esc(grp.url) + '" title="' + esc(t('title_ping')) + '" aria-label="' + esc(t('title_ping')) + '" ' + (pingBusy ? 'disabled' : '') + '>' + ICON_PING + '</button>' +
+                  '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="' + esc(t('title_delete')) + '" aria-label="' + esc(t('title_delete')) + '">' + ICON_TRASH + '</button>';
       } else {
-        actions = '<button type="button" class="btn btn-primary btn-mini" data-gact="use" data-url="' + esc(grp.url) + '">Подключить</button>' +
-                  '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="Удалить" aria-label="Удалить">' + ICON_TRASH + '</button>';
+        actions = '<button type="button" class="btn btn-primary btn-mini" data-gact="use" data-url="' + esc(grp.url) + '">' + esc(t('btn_connect')) + '</button>' +
+                  '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="' + esc(t('title_delete')) + '" aria-label="' + esc(t('title_delete')) + '">' + ICON_TRASH + '</button>';
       }
       html.push(
         '<div class="group' + (grp.active ? ' active' : '') + '">' +
           '<div class="group-head">' +
             '<div class="group-title-wrap"><span class="group-dot"></span><div>' +
-              '<div class="group-title">' + esc(grp.title) + (grp.active ? ' <span class="badge">активна</span>' : '') + '</div>' +
+              '<div class="group-title">' + esc(grp.title) + (grp.active ? ' <span class="badge">' + esc(t('badge_active')) + '</span>' : '') + '</div>' +
               '<div class="group-sub">' + esc(meta.filter(Boolean).join(' · ')) + '</div>' +
             '</div></div>' +
             '<div class="group-actions">' + actions + '</div>' +
@@ -1294,16 +1653,16 @@ pre {
         '</div>'
       );
     }
-    if (!html.length) html.push('<div class="card empty">' + (q ? 'Ничего не найдено по запросу «' + esc(q) + '»' : 'Подписок пока нет — нажмите «+ Добавить».') + '</div>');
+    if (!html.length) html.push('<div class="card empty">' + esc(q ? t('empty_search', { q: q }) : t('empty_no_subs')) + '</div>');
     $('serverGroups').innerHTML = html.join('');
-    $('serversSummary').textContent = 'Серверов: ' + servers.length + ' · подписок: ' + Math.max(1, groups.length) + (q ? ' · найдено: ' + totalShown : '');
+    $('serversSummary').textContent = t('servers_summary', { n: servers.length, m: Math.max(1, groups.length) }) + (q ? t('servers_found', { k: totalShown }) : '');
   }
 
   function loadSub(url, onDone) {
     var u = String(url || '').trim();
     if (!u) return;
     var modalAdd = $('modalAdd');
-    modalAdd.disabled = true; modalAdd.textContent = 'Загрузка…';
+    modalAdd.disabled = true; modalAdd.textContent = t('modal_loading');
     $('modalErr').textContent = '';
     api('/api/sub', { url: u }).then(function (r) {
       render(r);
@@ -1315,17 +1674,17 @@ pre {
         loadLog();
       }
     }).catch(function (e) {
-      $('modalErr').textContent = 'Ошибка запроса: ' + e;
+      $('modalErr').textContent = t('err_request', { e: e });
       if (onDone) onDone(false);
     }).then(function () {
-      modalAdd.disabled = false; modalAdd.textContent = 'Загрузить';
+      modalAdd.disabled = false; modalAdd.textContent = t('modal_load');
     });
   }
 
   function deleteSub(url) {
-    if (!confirm('Удалить подписку?\n' + url)) return;
+    if (!confirm(t('confirm_delete', { url: url }))) return;
     api('/api/sub/delete', { url: url }).then(function (r) {
-      if (r && r.error) { alert('Ошибка: ' + r.error); return; }
+      if (r && r.error) { alert(t('err_prefix', { e: r.error })); return; }
       render(r);
       loadLog();
     });
@@ -1354,22 +1713,22 @@ pre {
   }
 
   function checkIP() {
-    $('ipLine').textContent = 'проверка…';
-    $('setIp').textContent = 'проверка…';
+    $('ipLine').textContent = t('ip_checking');
+    $('setIp').textContent = t('ip_checking');
     $('btnPing').disabled = true;
     $('btnIp2').disabled = true;
     api('/api/ip').then(function (r) {
       if (r && r.ip) {
         lastIp = r.ip;
-        $('ipLine').textContent = 'Внешний IP: ' + r.ip;
+        $('ipLine').textContent = t('ip_external', { ip: r.ip });
         $('setIp').textContent = r.ip;
       } else {
-        $('ipLine').textContent = 'Ошибка: ' + ((r && r.error) || 'неизвестно');
-        $('setIp').textContent = 'ошибка';
+        $('ipLine').textContent = t('ip_error', { e: (r && r.error) || t('ip_unknown') });
+        $('setIp').textContent = t('ip_error_short');
       }
     }).catch(function () {
-      $('ipLine').textContent = 'Ошибка проверки IP';
-      $('setIp').textContent = 'ошибка';
+      $('ipLine').textContent = t('ip_check_error');
+      $('setIp').textContent = t('ip_error_short');
     }).then(function () {
       $('btnPing').disabled = false;
       $('btnIp2').disabled = false;
@@ -1389,18 +1748,18 @@ pre {
     return api('/api/status').then(function (st) {
       render(st);
     }).catch(function () {
-      $('stateBig').textContent = 'Нет связи';
-      $('stateHint').textContent = 'панель не отвечает';
+      $('stateBig').textContent = t('status_offline');
+      $('stateHint').textContent = t('offline_hint');
       document.body.setAttribute('data-state', 'off');
       $('pill').className = 'pill';
-      $('pillText').textContent = 'Offline';
+      $('pillText').textContent = t('status_offline_pill');
     });
   }
 
   /* wiring */
   var tabs = document.querySelectorAll('.tab');
-  for (var t = 0; t < tabs.length; t++) {
-    tabs[t].addEventListener('click', function () { showTab(this.getAttribute('data-tab')); });
+  for (var tb = 0; tb < tabs.length; tb++) {
+    tabs[tb].addEventListener('click', function () { showTab(this.getAttribute('data-tab')); });
   }
   $('btnAdd').addEventListener('click', function () {
     $('modal').hidden = false;
@@ -1420,7 +1779,7 @@ pre {
   $('modalUrl').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') $('modalAdd').click(); });
   $('btnLogOpen').addEventListener('click', function () {
     $('logModal').hidden = false;
-    $('logBox').textContent = 'загрузка…';
+    $('logBox').textContent = t('log_loading');
     loadLog();
   });
   $('logClose').addEventListener('click', function () { $('logModal').hidden = true; });
@@ -1438,6 +1797,7 @@ pre {
   $('serverCard').addEventListener('click', function () { showTab('servers'); });
   $('serverCard').addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); showTab('servers'); } });
   $('srvSearch').addEventListener('input', function () { renderServers(); });
+  $('langSel').addEventListener('change', function () { applyLang(this.value); });
 
   $('serverGroups').addEventListener('click', function (ev) {
     var gb = ev.target.closest('button[data-gact]');
@@ -1465,6 +1825,7 @@ pre {
     else deleteSub(subs[idx].url);
   });
 
+  applyLang(lang);
   refresh();
   setInterval(function () { if (!document.hidden) refresh(); }, 5000);
 })();
