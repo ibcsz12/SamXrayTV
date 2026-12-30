@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://samxraytv.local/app" version="1.1.1" viewmodes="maximized">
+        id="http://samxraytv.local/app" version="1.1.2" viewmodes="maximized">
   <tizen:application id="samxrayapp.app" package="samxrayapp" required_version="3.0"/>
   <name>SamXrayTV</name>
   <description>VPN client for Samsung Tizen TV</description>

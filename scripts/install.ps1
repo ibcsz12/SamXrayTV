@@ -21,6 +21,7 @@ needed to unpack the release archive itself.
 .\scripts\install.ps1 192.168.1.50
 .\scripts\install.ps1 192.168.1.50 -Sdb C:\tizen-studio\tools\sdb.exe
 .\scripts\install.ps1 192.168.1.50 -Tizen C:\tizen-studio\tools\ide\bin\tizen.bat
+.\scripts\install.ps1 192.168.1.50 -NoApp   # web panel/runtime only, skip TV app download
 #>
 [CmdletBinding()]
 param(
@@ -38,6 +39,8 @@ param(
     [switch]$EnableSdbProxy,
 
     [switch]$EnableDebugShell,
+
+    [switch]$NoApp,
 
     [string]$BuildDir = ""
 )
@@ -57,6 +60,8 @@ $SdbVersion = "4.2.36"
 $TizenCliVersion = "6.1"
 $SdbUrl = "https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_${SdbVersion}_windows-64.zip"
 $TizenCliUrl = "https://download.tizen.org/sdk/Installer/tizen-studio_${TizenCliVersion}/web-cli_Tizen_Studio_${TizenCliVersion}_windows-64.exe"
+$AppPackageId = "samxrayapp.app"
+$AppUrl = "https://github.com/ibcsz12/SamXrayTV/releases/latest/download/samxraytv-app.wgt"
 
 $script:SdbExe = $null
 $script:CurlExe = $null
@@ -680,6 +685,89 @@ function Invoke-Curl([string[]]$Arguments, [switch]$AllowFail) {
 # Install
 # ---------------------------------------------------------------------------
 
+function Install-TvApp {
+    if ($NoApp) {
+        Write-Host "==> TV app: skipped (-NoApp)"
+        return
+    }
+    $script:TizenExe = Resolve-TizenPath $Tizen
+    Initialize-TizenProfile $BuildDir
+    $appDir = Join-Path $BuildDir "app"
+    if (-not (Test-Path -LiteralPath $appDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $appDir -Force | Out-Null
+    }
+    $appUrl = $AppUrl
+    if ($env:SAMXRAY_APP_URL) { $appUrl = $env:SAMXRAY_APP_URL }
+    $wgt = $null
+    $downloaded = $false
+    if ($env:SAMXRAY_APP_WGT) {
+        $wgt = $env:SAMXRAY_APP_WGT
+        if (-not (Test-Path -LiteralPath $wgt -PathType Leaf)) {
+            Fail "SAMXRAY_APP_WGT not found: $wgt"
+        }
+    } else {
+        $wgt = Join-Path $appDir "samxraytv-app.wgt"
+        Write-Host "==> downloading SamXrayTV TV app"
+        $part = "$wgt.part"
+        if (Test-Path -LiteralPath $part -PathType Leaf) { Remove-Item -LiteralPath $part -Force }
+        $code = Invoke-Curl @("-fL", "--retry", "3", "-o", $part, $appUrl) -AllowFail
+        if ($code -eq 0 -and (Test-Path -LiteralPath $part -PathType Leaf)) {
+            Move-Item -LiteralPath $part -Destination $wgt -Force
+            $downloaded = $true
+        } else {
+            if (Test-Path -LiteralPath $part -PathType Leaf) { Remove-Item -LiteralPath $part -Force }
+            $fallback = $null
+            foreach ($c in @((Join-Path $appDir "SamXrayTV.wgt"), (Join-Path $Root "release\samxraytv-app.wgt"))) {
+                if (Test-Path -LiteralPath $c -PathType Leaf) { $fallback = $c; break }
+            }
+            if (-not $fallback) {
+                Fail "could not download $appUrl (use -NoApp to skip, or set SAMXRAY_APP_WGT)"
+            }
+            $wgt = $fallback
+            Write-Host "    download failed; using local $wgt"
+        }
+    }
+    if ($downloaded) {
+        $shaFile = Join-Path $appDir "samxraytv-app.wgt.sha256"
+        $code = Invoke-Curl @("-fsSL", "--retry", "2", "-o", $shaFile, ($appUrl + ".sha256")) -AllowFail
+        if ($code -eq 0 -and (Test-Path -LiteralPath $shaFile -PathType Leaf)) {
+            $want = ((Get-Content -LiteralPath $shaFile -TotalCount 1) -split '\s+')[0].ToLowerInvariant()
+            $got = (Get-FileHash -LiteralPath $wgt -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($want -and $want -ne $got) {
+                Remove-Item -LiteralPath $wgt -Force
+                Fail "SamXrayTV TV app sha256 mismatch (want $want, got $got)"
+            }
+        }
+    }
+    Write-Host "==> installing SamXrayTV TV app on $TvIp"
+    $wgtDir = Split-Path -Parent $wgt
+    $wgtName = Split-Path -Leaf $wgt
+    Push-Location $wgtDir
+    try {
+        $out = Invoke-Tizen @("install", "-n", $wgtName, "-s", $script:Serial) -AllowFail
+    } finally {
+        Pop-Location
+    }
+    if ($script:LastExitCode -eq 0 -and $out -match "install completed") {
+        Write-Host "    TV app installed: $AppPackageId"
+        return
+    }
+    Write-Host "    TV app install did not complete; retrying after uninstall"
+    $null = Invoke-Tizen @("uninstall", "-p", $AppPackageId, "-s", $script:Serial) -AllowFail
+    Push-Location $wgtDir
+    try {
+        $out = Invoke-Tizen @("install", "-n", $wgtName, "-s", $script:Serial) -AllowFail
+    } finally {
+        Pop-Location
+    }
+    if ($script:LastExitCode -eq 0 -and $out -match "install completed") {
+        Write-Host "    TV app installed: $AppPackageId"
+        return
+    }
+    if ($out) { [Console]::Error.WriteLine($out) }
+    Fail "could not install SamXrayTV TV app (use -NoApp to skip)"
+}
+
 function Install-Tizen4 {
     param([switch]$Experimental)
 
@@ -861,6 +949,7 @@ done
                 Invoke-Tv4Exec "rm -f '$AppDir/probe.debug' '$stage/.probe.debug' '$stage/.probe.token'"
             }
             Write-Host "==> panel OK"
+            Install-TvApp
             Write-Host "==> installed. open http://${TvIp}:18080 and sign in with the panel password."
             return
         }
@@ -1010,6 +1099,7 @@ done
     Invoke-TvSh $disableProxy
 }
 Write-Host "==> panel OK"
+Install-TvApp
 Write-Host "==> installed. open http://${TvIp}:18080 and sign in with the panel password."
 }
 

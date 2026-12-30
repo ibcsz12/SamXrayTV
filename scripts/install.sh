@@ -4,9 +4,12 @@
 #   Tizen 4.x  -> rootprobe4 WGT service + in-memory root scan + JS ELF loader
 #   Tizen 5.x  -> no public persistent root; --try-tizen5 runs the 4.x probe for diagnostics
 #   Tizen 6.0+ -> sdb package-name injection + archive-root + dotnet/goloader
-# Usage: scripts/install.sh <TV_IP> [--skip-build] [--sdb PATH] [--tizen PATH]
+# Usage: scripts/install.sh <TV_IP> [--skip-build] [--no-app] [--sdb PATH] [--tizen PATH]
 #                            [--tizen-profile NAME] [--try-tizen5]
 #                            [--enable-sdb-proxy] [--enable-debug-shell]
+# By default the installer downloads the signed SamXrayTV TV app WGT from the
+# latest GitHub release and installs it on the TV. --no-app skips the download
+# and leaves only the web panel/VPN runtime.
 # Set PANEL_PASS in the environment to pass the panel password non-interactively;
 # ROOTPROBE_TOKEN overrides the Tizen 4 root-probe token.
 set -euo pipefail
@@ -25,7 +28,9 @@ SDB_VERSION="4.2.36"
 TIZEN_CLI_VERSION="6.1"
 SDB_URL="https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_${SDB_VERSION}_ubuntu-64.zip"
 TIZEN_CLI_URL="https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_CLI_VERSION}/web-cli_Tizen_Studio_${TIZEN_CLI_VERSION}_ubuntu-64.bin"
+APP_ASSET_URL="${SAMXRAY_APP_URL:-https://github.com/ibcsz12/SamXrayTV/releases/latest/download/samxraytv-app.wgt}"
 SKIP_BUILD=0
+INSTALL_APP=1
 TRY_TIZEN5=0
 ENABLE_PROXY=0
 ENABLE_DEBUG_SHELL="${ROOTPROBE_DEBUG_SHELL:-0}"
@@ -37,7 +42,7 @@ TV4_API_V2=0
 TV_IP=""
 
 usage() {
-  echo "usage: $0 <TV_IP> [--skip-build] [--sdb /path/to/sdb] [--tizen /path/to/tizen]" >&2
+  echo "usage: $0 <TV_IP> [--skip-build] [--no-app] [--sdb /path/to/sdb] [--tizen /path/to/tizen]" >&2
   echo "       [--tizen-profile NAME] [--try-tizen5] [--enable-sdb-proxy]" >&2
   echo "       [--enable-debug-shell]" >&2
   echo "env: PANEL_PASS (panel password, prompted if unset), ROOTPROBE_TOKEN (Tizen 4 token)" >&2
@@ -47,6 +52,7 @@ usage() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-build) SKIP_BUILD=1 ;;
+    --no-app) INSTALL_APP=0 ;;
     --sdb) shift; SDB_BIN="${1:-}" ;;
     --tizen) shift; TIZEN_BIN="${1:-}" ;;
     --tizen-profile) shift; TIZEN_PROFILE="${1:-}" ;;
@@ -314,6 +320,85 @@ ensure_tizen_profile() {
   fi
 }
 
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    openssl dgst -sha256 "$1" | awk '{print $NF}'
+  fi
+}
+
+ensure_tv_app() {
+  if [ "$INSTALL_APP" -ne 1 ]; then
+    echo "==> TV app: skipped (--no-app)"
+    return 0
+  fi
+  resolve_tizen
+  ensure_tizen_profile
+  local app_dir="$BUILD_DIR/app"
+  mkdir -p "$app_dir"
+  local wgt="$app_dir/samxraytv-app.wgt"
+  local downloaded=0
+  if [ -n "${SAMXRAY_APP_WGT:-}" ]; then
+    wgt="${SAMXRAY_APP_WGT}"
+    if [ ! -s "$wgt" ]; then
+      echo "error: SAMXRAY_APP_WGT not found: $wgt" >&2
+      return 1
+    fi
+  else
+    echo "==> downloading SamXrayTV TV app"
+    rm -f "$wgt.part"
+    if curl -fL --retry 3 -o "$wgt.part" "$APP_ASSET_URL"; then
+      mv "$wgt.part" "$wgt"
+      downloaded=1
+    else
+      rm -f "$wgt.part"
+      local fallback="" c
+      for c in "$app_dir/SamXrayTV.wgt" "$ROOT/release/samxraytv-app.wgt"; do
+        if [ -s "$c" ]; then fallback="$c"; break; fi
+      done
+      if [ -z "$fallback" ]; then
+        echo "error: could not download $APP_ASSET_URL (use --no-app to skip, or set SAMXRAY_APP_WGT)" >&2
+        return 1
+      fi
+      wgt="$fallback"
+      echo "    download failed; using local $wgt"
+    fi
+  fi
+  if [ "$downloaded" -eq 1 ]; then
+    local sha_file="$app_dir/samxraytv-app.wgt.sha256"
+    if curl -fsSL --retry 2 -o "$sha_file" "${APP_ASSET_URL}.sha256" 2>/dev/null; then
+      local want got
+      want="$(awk '{print $1}' "$sha_file" | head -n 1 | tr 'A-F' 'a-f')"
+      got="$(sha256_file "$wgt" | tr 'A-F' 'a-f')"
+      if [ -n "$want" ] && [ "$want" != "$got" ]; then
+        echo "error: SamXrayTV TV app sha256 mismatch (want $want, got $got)" >&2
+        rm -f "$wgt"
+        return 1
+      fi
+    fi
+  fi
+  echo "==> installing SamXrayTV TV app on $TV_IP"
+  local out=""
+  if out="$(cd "$(dirname "$wgt")" && "$TIZEN_BIN" install -n "$(basename "$wgt")" -s "$SERIAL" 2>&1)" && \
+     printf '%s\n' "$out" | grep -q 'install completed'; then
+    echo "    TV app installed: samxrayapp.app"
+    return 0
+  fi
+  echo "    TV app install did not complete; retrying after uninstall"
+  "$TIZEN_BIN" uninstall -p samxrayapp.app -s "$SERIAL" >/dev/null 2>&1 || true
+  if out="$(cd "$(dirname "$wgt")" && "$TIZEN_BIN" install -n "$(basename "$wgt")" -s "$SERIAL" 2>&1)" && \
+     printf '%s\n' "$out" | grep -q 'install completed'; then
+    echo "    TV app installed: samxrayapp.app"
+    return 0
+  fi
+  if [ -n "$out" ]; then printf '%s\n' "$out" >&2; fi
+  echo "error: could not install SamXrayTV TV app (use --no-app to skip)" >&2
+  return 1
+}
+
 wait_tizen4_root() {
   local attempts="${1:-30}" i diag
   TV4_DIAG=""
@@ -513,6 +598,7 @@ install_tizen4() {
     tv4_exec "rm -f '$APP_DIR/probe.debug' '$stage/.probe.debug' '$stage/.probe.token'"
   fi
   echo "==> panel OK"
+  ensure_tv_app
   echo "==> installed. open http://$TV_IP:18080 and sign in with the panel password."
 }
 
@@ -638,6 +724,7 @@ EOF
     tv_sh "$cleanup"
   fi
   echo "==> panel OK"
+  ensure_tv_app
   echo "==> installed. open http://$TV_IP:18080 and sign in with the panel password."
 }
 

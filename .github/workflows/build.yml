@@ -62,9 +62,16 @@ jobs:
         run: |
           set -euo pipefail
           STAGE="pkg/samxraytv-${GITHUB_REF_NAME}"
-          mkdir -p "$STAGE/scripts"
-          cp scripts/install.sh scripts/install.ps1 scripts/sign.sh "$STAGE/scripts/"
+          mkdir -p "$STAGE/scripts" "$STAGE/build/app"
+          cp scripts/install.sh scripts/install.ps1 scripts/sign.sh scripts/build-app.sh "$STAGE/scripts/"
           cp README.md README.ru_RU.md LICENSE "$STAGE/"
+          cp -R tizen4 "$STAGE/tizen4"
+          APP_VER="$(unzip -p release/samxraytv-app.wgt config.xml | sed -n 's/.*version="\([^"]*\)".*/\1/p' | head -n 1)"
+          if [ "v$APP_VER" != "${GITHUB_REF_NAME}" ]; then
+            echo "error: release/samxraytv-app.wgt version '$APP_VER' does not match ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+          cp release/samxraytv-app.wgt "$STAGE/build/app/SamXrayTV.wgt"
           # Never ship a signing key or a signature from another key:
           # the user's install.sh generates private.pem and signs locally.
           rm -rf "$STAGE/build/keys" \
@@ -74,7 +81,9 @@ jobs:
           sha256sum "samxraytv-${GITHUB_REF_NAME}.tar.gz" > "samxraytv-${GITHUB_REF_NAME}.tar.gz.sha256"
           cp "$STAGE/build/tizen4/rootprobe4.wgt" "samxraytv-${GITHUB_REF_NAME}-tizen4-rootprobe4.wgt"
           sha256sum "samxraytv-${GITHUB_REF_NAME}-tizen4-rootprobe4.wgt" > "samxraytv-${GITHUB_REF_NAME}-tizen4-rootprobe4.wgt.sha256"
-          ls -la samxraytv-${GITHUB_REF_NAME}*
+          cp release/samxraytv-app.wgt samxraytv-app.wgt
+          sha256sum samxraytv-app.wgt > samxraytv-app.wgt.sha256
+          ls -la samxraytv-*
 
       - uses: softprops/action-gh-release@v2
         with:
