@@ -132,13 +132,13 @@ Root-доступ получается одним из двух маршруто
   - Tizen 4.x: `/usr/bin/node` (Node 4.4+), `iptables` и `curl`; root-сервис — это подписанный WGT плюс `systemd --user` юнит.
 
 **Установка готового релиза (Linux)**
-- `openssl`, `curl`, `tar`, `gzip` и Samsung `sdb` (отдельно или из Tizen Studio).
-- Для Tizen 4.x также нужен Tizen CLI (`tizen`) и security-профиль: передайте `--tizen /path/to/tizen`, `--tizen-profile NAME` или задайте `TIZEN=...`. При первом запуске установщик создаёт локальный сертификат автора в `build/keys/`.
+- `openssl`, `curl`, `tar`, `gzip`; Samsung `sdb` и для Tizen 4.x Tizen CLI (`tizen`). Если чего-то нет, установщик сам скачает это в `build/tools/` (`sdb` 4.2.36; Tizen Studio web-cli 6.1, около 270 МБ).
+- Явные пути всё равно приоритетны: `--sdb /path/to/sdb`, `--tizen /path/to/tizen`, `--tizen-profile NAME` или переменные `SDB`/`TIZEN`. Сертификат автора и профиль Tizen установщик создаёт в `build/keys/` при первом запуске.
 - Go и .NET не нужны.
 
 **Установка из Windows**
-- PowerShell 5.1+ (встроен в Windows 10/11) или PowerShell 7+; нативные `curl.exe` и `tar.exe` (Windows 10 сборки 17063+ / Windows 11); `sdb.exe` из Tizen Studio. OpenSSL, Go и .NET SDK не нужны.
-- Для Tizen 4.x также нужен `tizen.bat` из Tizen Studio: передайте `-Tizen <path>` или задайте `$env:TIZEN` (по умолчанию `C:\tizen-studio\tools\ide\bin\tizen.bat`). Gzip делается в .NET, внешний инструмент не нужен.
+- PowerShell 5.1+ (встроен в Windows 10/11) или PowerShell 7+; нативные `curl.exe` и `tar.exe` (Windows 10 сборки 17063+ / Windows 11). OpenSSL, Go и .NET SDK не нужны.
+- Если нет `sdb.exe` или (для Tizen 4.x) Tizen Studio CLI, `install.ps1` сам скачает их в `build\tools\` (`sdb` 4.2.36; web-cli 6.1, около 295 МБ). Явные `-Sdb` / `-Tizen` или `$env:SDB` / `$env:TIZEN` всё равно приоритетны. Gzip делается в .NET, внешний инструмент не нужен.
 
 **Машина для сборки (Linux)**
 - Go **1.27+** (модуль использует `go 1.27` и псевдоверсию `xray-core` через Go module proxy).
@@ -183,8 +183,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 <TV_IP>
 
 Особенности `install.ps1`:
 - Генерация ключа RSA-2048 и подпись SHA-256 PKCS#1 — через встроенный `[System.Security.Cryptography.RSA]` (`.NET`): `private.pem` в PKCS#1, `public.pem` в SubjectPublicKeyInfo PEM — побайтово совместимо с `scripts/sign.sh` / OpenSSL.
-- Поиск `sdb.exe`: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → стандартный путь Tizen Studio `C:\tizen-studio\tools\sdb.exe`.
-- Поиск `tizen.bat`: `-Tizen <path>` → `$env:TIZEN` → `.\tizen.bat` → `C:\tizen-studio\tools\ide\bin\tizen.bat`.
+- Поиск `sdb.exe`: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → стандартный путь Tizen Studio `C:\tizen-studio\tools\sdb.exe` → автоскачивание в `build\tools\sdb.exe`.
+- Поиск `tizen.bat`: `-Tizen <path>` → `$env:TIZEN` → `.\tizen.bat` → `C:\tizen-studio\tools\ide\bin\tizen.bat` → автоскачивание Tizen Studio web-cli в `build\tools\tizen-studio`.
 - Всегда вызывает нативный `curl.exe` (а не алиас PowerShell `curl`) и пишет сгенерированные `.sh`/`.service` с переводами строк LF и UTF-8 без BOM.
 
 ### Вариант B — сборка из исходников
@@ -301,7 +301,7 @@ build/
 cd client && go test ./...
 ```
 
-Пуш тега версии (`git tag v1.1.0 && git push origin v1.1.0`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.1.0.tar.gz` с `.sha256` и `samxraytv-v1.1.0-tizen4-rootprobe4.wgt` с `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `build/tizen4` (с `rootprobe4.wgt`), `tizen4`, `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключи и сертификаты генерируются локально на машине пользователя и никуда не уходят.
+Пуш тега версии (`git tag v1.1.1 && git push origin v1.1.1`) запускает ту же сборку в GitHub Actions и прикрепляет к GitHub Release архив `samxraytv-v1.1.1.tar.gz` с `.sha256` и `samxraytv-v1.1.1-tizen4-rootprobe4.wgt` с `.sha256`. В архиве `build/tv`, `build/aroot` (неподписанный `pkg.tar.gz`), `build/tizen4` (с `rootprobe4.wgt`), `tizen4`, `scripts/install.sh`, `scripts/install.ps1` и `scripts/sign.sh`; ключи и сертификаты генерируются локально на машине пользователя и никуда не уходят.
 
 ## 🔒 Безопасность
 

@@ -17,9 +17,14 @@ case "$BUILD_DIR" in /*) ;; *) BUILD_DIR="$ROOT/$BUILD_DIR" ;; esac
 APP_DIR="/opt/usr/home/owner/share/samxraytv"
 UNIT_DIR="/opt/usr/home/owner/.config/systemd/user"
 STAGE_SCRIPT="/home/owner/share/tmp/sdk_tools/.samxraytv-install.sh"
-SDB_BIN="${SDB:-sdb}"
+TOOLS_DIR="${SAMXRAY_TOOLS_DIR:-$BUILD_DIR/tools}"
+SDB_BIN="${SDB:-}"
 TIZEN_BIN="${TIZEN:-}"
 TIZEN_PROFILE="${TIZEN_PROFILE:-samxraytv}"
+SDB_VERSION="4.2.36"
+TIZEN_CLI_VERSION="6.1"
+SDB_URL="https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_${SDB_VERSION}_ubuntu-64.zip"
+TIZEN_CLI_URL="https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_CLI_VERSION}/web-cli_Tizen_Studio_${TIZEN_CLI_VERSION}_ubuntu-64.bin"
 SKIP_BUILD=0
 TRY_TIZEN5=0
 ENABLE_PROXY=0
@@ -55,8 +60,57 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$TV_IP" ] || usage
-command -v "$SDB_BIN" >/dev/null 2>&1 || { echo "sdb not found: $SDB_BIN" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
+
+resolve_sdb() {
+  if [ -n "$SDB_BIN" ]; then
+    if command -v "$SDB_BIN" >/dev/null 2>&1; then
+      SDB_BIN="$(command -v "$SDB_BIN")"
+      return 0
+    fi
+    [ -x "$SDB_BIN" ] && return 0
+    echo "error: sdb not found: $SDB_BIN" >&2
+    exit 1
+  fi
+  if command -v sdb >/dev/null 2>&1; then
+    SDB_BIN="$(command -v sdb)"
+    return 0
+  fi
+  if [ -x "$TOOLS_DIR/sdb" ]; then
+    SDB_BIN="$TOOLS_DIR/sdb"
+    return 0
+  fi
+  echo "==> sdb not found; downloading Tizen SDB $SDB_VERSION"
+  mkdir -p "$TOOLS_DIR"
+  local zip="$TOOLS_DIR/sdb_${SDB_VERSION}_ubuntu-64.zip" tmp found
+  if [ ! -s "$zip" ]; then
+    curl -fL --retry 3 -o "$zip.part" "$SDB_URL" || {
+      echo "error: could not download $SDB_URL" >&2
+      exit 1
+    }
+    mv "$zip.part" "$zip"
+  fi
+  tmp="$TOOLS_DIR/.sdb-extract"
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -oq "$zip" -d "$tmp"
+  else
+    python3 -m zipfile -e "$zip" "$tmp"
+  fi
+  found="$(find "$tmp" -type f -name sdb | head -n 1)"
+  if [ -z "$found" ]; then
+    echo "error: sdb binary missing in $zip" >&2
+    exit 1
+  fi
+  install -m 0755 "$found" "$TOOLS_DIR/sdb"
+  rm -rf "$tmp"
+  SDB_BIN="$TOOLS_DIR/sdb"
+  echo "    sdb ready: $SDB_BIN"
+}
+
+resolve_sdb
+echo "==> sdb binary: $SDB_BIN"
 
 SERIAL=""
 connect_sdb() {
@@ -97,6 +151,7 @@ gen_secret() {
 ensure_panel_pass() {
   local p1="" p2=""
   if [ -z "$PANEL_PASS" ] && [ -t 0 ]; then
+    echo "==> set the web panel password for http://$TV_IP:18080"
     while :; do
       read -r -s -p "==> panel password (empty = generate): " p1; echo >&2
       if [ -z "$p1" ]; then break; fi
@@ -173,10 +228,16 @@ EOF
 }
 
 resolve_tizen() {
-  if [ -n "$TIZEN_BIN" ] && command -v "$TIZEN_BIN" >/dev/null 2>&1; then
-    return 0
+  if [ -n "$TIZEN_BIN" ]; then
+    if command -v "$TIZEN_BIN" >/dev/null 2>&1; then
+      TIZEN_BIN="$(command -v "$TIZEN_BIN")"
+      return 0
+    fi
+    [ -x "$TIZEN_BIN" ] && return 0
+    echo "error: tizen CLI not found: $TIZEN_BIN" >&2
+    exit 1
   fi
-  if [ -z "${TIZEN:-}" ] && command -v tizen >/dev/null 2>&1; then
+  if command -v tizen >/dev/null 2>&1; then
     TIZEN_BIN="$(command -v tizen)"
     return 0
   fi
@@ -184,15 +245,39 @@ resolve_tizen() {
   for c in "$HOME/tizen-studio/tools/ide/bin/tizen" \
            "/opt/tizen-studio/tools/ide/bin/tizen" \
            "/usr/local/tizen-studio/tools/ide/bin/tizen" \
-           "${TIZEN_STUDIO_HOME:-}/tools/ide/bin/tizen"; do
+           "${TIZEN_STUDIO_HOME:-}/tools/ide/bin/tizen" \
+           "$TOOLS_DIR/tizen-studio/tools/ide/bin/tizen"; do
     if [ -n "$c" ] && [ -x "$c" ]; then
       TIZEN_BIN="$c"
       return 0
     fi
   done
-  echo "error: Tizen Studio CLI ('tizen') not found; it is required for the Tizen 4.x WGT route." >&2
-  echo "       Pass --tizen /path/to/tizen or set TIZEN=/path/to/tizen." >&2
-  exit 1
+  echo "==> Tizen CLI not found; downloading Tizen Studio web-cli $TIZEN_CLI_VERSION (about 270 MB)"
+  mkdir -p "$TOOLS_DIR"
+  local installer="$TOOLS_DIR/web-cli_Tizen_Studio_${TIZEN_CLI_VERSION}_ubuntu-64.bin"
+  local dest="$TOOLS_DIR/tizen-studio"
+  if [ ! -s "$installer" ]; then
+    curl -fL --retry 3 -o "$installer.part" "$TIZEN_CLI_URL" || {
+      echo "error: could not download $TIZEN_CLI_URL" >&2
+      exit 1
+    }
+    mv "$installer.part" "$installer"
+  fi
+  chmod +x "$installer"
+  if [ ! -x "$dest/tools/ide/bin/tizen" ]; then
+    echo "==> installing Tizen Studio CLI into $dest"
+    if ! "$installer" --accept-license "$dest" >"$TOOLS_DIR/tizen-cli-install.log" 2>&1; then
+      tail -n 20 "$TOOLS_DIR/tizen-cli-install.log" >&2 || true
+      echo "error: Tizen Studio CLI installation failed" >&2
+      exit 1
+    fi
+  fi
+  TIZEN_BIN="$dest/tools/ide/bin/tizen"
+  if [ ! -x "$TIZEN_BIN" ]; then
+    echo "error: tizen CLI missing after install: $TIZEN_BIN" >&2
+    exit 1
+  fi
+  echo "    tizen CLI ready: $TIZEN_BIN"
 }
 
 ensure_tizen_profile() {
@@ -231,16 +316,18 @@ ensure_tizen_profile() {
 
 wait_tizen4_root() {
   local attempts="${1:-30}" i diag
+  TV4_DIAG=""
   for i in $(seq 1 "$attempts"); do
     diag="$(curl -fsS --noproxy '*' -m 3 -H "X-Rootprobe-Token: $PROBE_TOKEN" \
       "http://$TV_IP:18734/diag" 2>/dev/null || true)"
     if printf '%s\n' "$diag" | grep -q '^root=true$'; then
       if printf '%s\n' "$diag" | grep -q '^api=2$'; then TV4_API_V2=1; else TV4_API_V2=0; fi
-      printf '%s\n' "$diag" | head -n 3
+      TV4_DIAG="$(printf '%s\n' "$diag" | head -n 3)"
       return 0
     fi
     sleep 1
   done
+  TV4_API_V2=0
   return 1
 }
 
@@ -272,6 +359,7 @@ install_tizen4() {
   local stage="/home/owner/share/tmp/sdk_tools"
 
   command -v gzip >/dev/null 2>&1 || { echo "error: gzip not found (needed to pack geo data)" >&2; exit 1; }
+  ensure_panel_pass
   if [ "$SKIP_BUILD" -eq 0 ]; then
     echo "==> building Tizen 4.0 artifacts"
     bash "$ROOT/scripts/build.sh" --tizen4
@@ -288,7 +376,6 @@ install_tizen4() {
   gzip -cn "$GEOIP" > "$GEOIP.gz"
   gzip -cn "$GEOSITE" > "$GEOSITE.gz"
 
-  ensure_panel_pass
   ensure_probe_token
   printf '1' > "$BUILD_DIR/.probe.debug"
   "$SDB_BIN" -s "$SERIAL" shell "mkdir -p '$stage'" >/dev/null 2>&1 || true
@@ -297,7 +384,8 @@ install_tizen4() {
   tv_push "$BUILD_DIR/.probe.debug" "$stage/.probe.debug"
 
   # Idempotent path: a running root shell means the WGT is already in place.
-  diag="$(wait_tizen4_root 6 || true)"
+  diag=""
+  wait_tizen4_root 6 && diag="$TV4_DIAG" || true
   if [ -n "$diag" ]; then
     echo "==> rootprobe4 already running as root (skipping install)"
   else
@@ -306,7 +394,8 @@ install_tizen4() {
 
     echo "==> probing existing rootprobe4.Service"
     if out="$("$TIZEN_BIN" run -p rootprobe4.Service -s "$TV_IP:26101" 2>&1)"; then
-      diag="$(wait_tizen4_root 15 || true)"
+      diag=""
+      wait_tizen4_root 15 && diag="$TV4_DIAG" || true
     fi
 
     if [ -z "$diag" ]; then
@@ -348,7 +437,8 @@ install_tizen4() {
         fi
       fi
       echo "==> waiting for root shell on :18734"
-      diag="$(wait_tizen4_root 30 || true)"
+      diag=""
+      wait_tizen4_root 30 && diag="$TV4_DIAG" || true
     fi
 
     if [ -z "$diag" ]; then
@@ -376,12 +466,29 @@ install_tizen4() {
   tv4_exec "chmod 755 '$APP_DIR/samxraytv' && chmod 600 '$APP_DIR/panel.pass' '$APP_DIR/probe.token' && chmod 644 '$APP_DIR/elfloader.js' '$APP_DIR/samxray-service.js' '$APP_DIR/geoip.dat.gz' '$APP_DIR/geosite.dat.gz' '$UNIT_DIR/samxraytv.service' && ln -sf '$UNIT_DIR/samxraytv.service' '$UNIT_DIR/default.target.wants/samxraytv.service' && chown -R 5001:100 '$UNIT_DIR'"
   tv4_exec "export XDG_RUNTIME_DIR=/run/user/5001 DBUS_SESSION_BUS_ADDRESS='kernel:path=/sys/fs/kdbus/5001-user/bus'; systemctl --user daemon-reload >/dev/null 2>&1 || true"
   # Restart the app so the freshly pushed binary (with /healthz and panel auth)
-  # runs. A legacy service.js still polls /api/status, so on upgrade leave the
-  # old app in place until the TV reboots into the new service.
+  # runs. A legacy service.js only polls /api/status and cannot talk to the
+  # auth-gated binary, so bounce the user unit and let systemd start the new
+  # samxray-service.js from APP_DIR.
   if [ "$TV4_API_V2" -eq 1 ]; then
     tv4_exec "test -f '$APP_DIR/app.pid' && kill \$(cat '$APP_DIR/app.pid') 2>/dev/null || true"
   else
-    echo "    legacy rootprobe service detected: reboot the TV to load the hardened service.js"
+    echo "    legacy rootprobe service detected: restarting user unit with hardened service.js"
+    tv4_exec "test -f '$APP_DIR/app.pid' && kill \$(cat '$APP_DIR/app.pid') 2>/dev/null || true" || true
+    # Killing the legacy node drops this /exec reply; ignore the curl error and
+    # wait for systemd Restart=always to bring up the new token-gated service.js.
+    tv4_exec "for p in /proc/[0-9]*; do pid=\${p#/proc/}; c=\$(tr '\\0' ' ' < \"\$p/cmdline\" 2>/dev/null); case \"\$c\" in '/usr/bin/node '*samxray-service.js*) kill -9 \"\$pid\" 2>/dev/null || true ;; esac; done" 2>/dev/null || true
+    diag=""
+    for i in $(seq 1 40); do
+      if wait_tizen4_root 1 && [ "$TV4_API_V2" -eq 1 ]; then
+        diag="$TV4_DIAG"
+        break
+      fi
+      sleep 1
+    done
+    if [ -z "$diag" ]; then
+      echo "error: hardened service did not come up after legacy restart" >&2
+      exit 1
+    fi
   fi
 
   echo "==> cold-boot unit installed: $UNIT_DIR/samxraytv.service"

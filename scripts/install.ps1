@@ -52,6 +52,11 @@ $AppDir = "/opt/usr/home/owner/share/samxraytv"
 $UnitDir = "/opt/usr/home/owner/.config/systemd/user"
 $StageScript = "/home/owner/share/tmp/sdk_tools/.samxraytv-install.sh"
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$ToolsDir = [System.IO.Path]::Combine($BuildDir, "tools")
+$SdbVersion = "4.2.36"
+$TizenCliVersion = "6.1"
+$SdbUrl = "https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_${SdbVersion}_windows-64.zip"
+$TizenCliUrl = "https://download.tizen.org/sdk/Installer/tizen-studio_${TizenCliVersion}/web-cli_Tizen_Studio_${TizenCliVersion}_windows-64.exe"
 
 $script:SdbExe = $null
 $script:CurlExe = $null
@@ -97,6 +102,7 @@ function Initialize-PanelPass {
     $interactive = $true
     try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
     if (-not $pass -and $interactive) {
+        Write-Host "==> set the web panel password for http://${TvIp}:18080"
         while ($true) {
             $s1 = Read-Host "==> panel password (empty = generate)" -AsSecureString
             $p1 = Convert-SecureStringToText $s1
@@ -153,7 +159,27 @@ function Resolve-SdbPath([string]$Explicit) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
     }
-    Fail "sdb.exe not found. Pass -Sdb <path>, set `$env:SDB, put sdb.exe in the current directory, or install Tizen Studio at C:\tizen-studio."
+    Write-Host "==> sdb.exe not found; downloading Tizen SDB $SdbVersion"
+    if (-not (Test-Path -LiteralPath $ToolsDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
+    }
+    $localSdb = Join-Path $ToolsDir "sdb.exe"
+    if (-not (Test-Path -LiteralPath $localSdb -PathType Leaf)) {
+        $zip = Join-Path $ToolsDir "sdb_${SdbVersion}_windows-64.zip"
+        if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) {
+            Invoke-Curl @("-fL", "--retry", "3", "-o", "$zip.part", $SdbUrl) | Out-Null
+            Move-Item -LiteralPath "$zip.part" -Destination $zip -Force
+        }
+        $extract = Join-Path $ToolsDir ".sdb-extract"
+        if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
+        Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+        $found = Get-ChildItem -LiteralPath $extract -Recurse -Filter "sdb.exe" -File | Select-Object -First 1
+        if (-not $found) { Fail "sdb.exe missing in $zip" }
+        Copy-Item -LiteralPath $found.FullName -Destination $localSdb -Force
+        Remove-Item -LiteralPath $extract -Recurse -Force
+    }
+    Write-Host "    sdb ready: $localSdb"
+    return $localSdb
 }
 
 function Resolve-CurlExe {
@@ -191,7 +217,27 @@ function Resolve-TizenPath([string]$Explicit) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd -and $cmd.Path) { return $cmd.Path }
     }
-    Fail "Tizen CLI ('tizen') not found. Pass -Tizen <path>, set `$env:TIZEN, put tizen.bat in the current directory, or install Tizen Studio at C:\tizen-studio. It is required for the Tizen 4.x WGT route."
+    Write-Host "==> Tizen CLI not found; downloading Tizen Studio web-cli $TizenCliVersion (about 280 MB)"
+    if (-not (Test-Path -LiteralPath $ToolsDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
+    }
+    $dest = Join-Path $ToolsDir "tizen-studio"
+    $tizenBat = Join-Path $dest "tools\ide\bin\tizen.bat"
+    if (-not (Test-Path -LiteralPath $tizenBat -PathType Leaf)) {
+        $installer = Join-Path $ToolsDir "web-cli_Tizen_Studio_${TizenCliVersion}_windows-64.exe"
+        if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            Invoke-Curl @("-fL", "--retry", "3", "-o", "$installer.part", $TizenCliUrl) | Out-Null
+            Move-Item -LiteralPath "$installer.part" -Destination $installer -Force
+        }
+        Write-Host "==> installing Tizen Studio CLI into $dest"
+        $proc = Start-Process -FilePath $installer -ArgumentList @("--accept-license", "`"$dest`"") -Wait -PassThru -NoNewWindow
+        if ($proc.ExitCode -ne 0) { Fail "Tizen Studio CLI installation failed (exit $($proc.ExitCode))" }
+    }
+    if (-not (Test-Path -LiteralPath $tizenBat -PathType Leaf)) {
+        Fail "tizen CLI missing after install: $tizenBat"
+    }
+    Write-Host "    tizen CLI ready: $tizenBat"
+    return $tizenBat
 }
 
 function Invoke-Tizen([string[]]$Arguments, [switch]$AllowFail) {
@@ -769,12 +815,37 @@ function Install-Tizen4 {
         "chown -R 5001:100 '$UnitDir'")
     Invoke-Tv4Exec "export XDG_RUNTIME_DIR=/run/user/5001 DBUS_SESSION_BUS_ADDRESS='kernel:path=/sys/fs/kdbus/5001-user/bus'; systemctl --user daemon-reload >/dev/null 2>&1 || true"
     # Restart the app so the freshly pushed binary (with /healthz and panel auth)
-    # runs. A legacy service.js still polls /api/status, so on upgrade leave the
-    # old app in place until the TV reboots into the new service.
+    # runs. A legacy service.js only polls /api/status and cannot talk to the
+    # auth-gated binary, so bounce the user unit and let systemd start the new
+    # samxray-service.js from $AppDir.
     if ($script:Tv4ApiV2) {
         Invoke-Tv4Exec "test -f '$AppDir/app.pid' && kill `$(cat '$AppDir/app.pid') 2>/dev/null || true"
     } else {
-        Write-Host "    legacy rootprobe service detected: reboot the TV to load the hardened service.js"
+        Write-Host "    legacy rootprobe service detected: restarting user unit with hardened service.js"
+        $restartFile = Join-Path $BuildDir ".restart-legacy.sh"
+        $restartText = @"
+test -f '$AppDir/app.pid' && kill `$(cat '$AppDir/app.pid') 2>/dev/null || true
+for p in /proc/[0-9]*; do
+  pid=`${p#/proc/}
+  c=`$(tr '\0' ' ' < "`$p/cmdline" 2>/dev/null)
+  case "`$c" in
+    '/usr/bin/node '*samxray-service.js*) kill -9 "`$pid" 2>/dev/null || true ;;
+  esac
+done
+"@
+        Write-TextLf $restartFile $restartText
+        Push-TvFile $restartFile "$stage/.restart-legacy.sh"
+        # Killing the legacy node drops this /exec reply; ignore it and wait
+        # for systemd Restart=always to bring up the new token-gated service.
+        $null = Invoke-CurlCapture @("-fsS", "--noproxy", "*", "-m", "5", "-H", "X-Rootprobe-Token: $($script:ProbeToken)", "-G", "--data-urlencode", "cmd=. $stage/.restart-legacy.sh", "http://${TvIp}:18734/exec")
+        $script:Tv4ApiV2 = $false
+        $diag = $null
+        for ($i = 0; $i -lt 40; $i++) {
+            $d = Wait-Tizen4Root 1
+            if ($d -and $script:Tv4ApiV2) { $diag = $d; break }
+            Start-Sleep -Seconds 1
+        }
+        if (-not $diag) { Fail "hardened service did not come up after legacy restart" }
     }
     Write-Host "==> cold-boot unit installed: $UnitDir/samxraytv.service"
 
@@ -946,8 +1017,8 @@ if (-not (Test-Path -LiteralPath $BuildDir -PathType Container)) {
     Fail "build directory not found: $BuildDir (unpack a release archive first)"
 }
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
-$script:SdbExe = Resolve-SdbPath $Sdb
 $script:CurlExe = Resolve-CurlExe
+$script:SdbExe = Resolve-SdbPath $Sdb
 
 $script:Serial = Connect-Tv $TvIp
 Write-Host "==> sdb $($script:Serial)"

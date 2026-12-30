@@ -132,13 +132,13 @@ TV boot
   - Tizen 4.x: `/usr/bin/node` (Node 4.4+), `iptables` and `curl`; the root service is a signed WGT plus a `systemd --user` unit.
 
 **Installing a prebuilt release (Linux)**
-- `openssl`, `curl`, `tar`, `gzip` and Samsung `sdb` (standalone or from Tizen Studio).
-- Tizen 4.x also needs the Tizen CLI (`tizen`) and a security profile: pass `--tizen /path/to/tizen`, `--tizen-profile NAME`, or set `TIZEN=...`. The installer creates a local author certificate in `build/keys/` on first run.
+- `openssl`, `curl`, `tar`, `gzip`; Samsung `sdb` and, for Tizen 4.x, the Tizen CLI (`tizen`). If either is missing, the installer downloads it into `build/tools/` automatically (`sdb` 4.2.36; Tizen Studio web-cli 6.1, about 270 MB).
+- Explicit paths still win: `--sdb /path/to/sdb`, `--tizen /path/to/tizen`, `--tizen-profile NAME`, or `SDB`/`TIZEN` env vars. The installer creates the local Tizen author certificate and profile in `build/keys/` on first run.
 - No Go or .NET toolchain is required.
 
 **Installing from Windows**
-- PowerShell 5.1+ (built into Windows 10/11) or PowerShell 7+; native `curl.exe` and `tar.exe` (Windows 10 build 17063+ / Windows 11); `sdb.exe` from Tizen Studio. OpenSSL, Go and .NET SDK are not required.
-- Tizen 4.x also needs `tizen.bat` from Tizen Studio: pass `-Tizen <path>` or set `$env:TIZEN` (default `C:\tizen-studio\tools\ide\bin\tizen.bat`). Gzip is done in .NET, no external tool needed.
+- PowerShell 5.1+ (built into Windows 10/11) or PowerShell 7+; native `curl.exe` and `tar.exe` (Windows 10 build 17063+ / Windows 11). OpenSSL, Go and .NET SDK are not required.
+- If missing, `install.ps1` downloads `sdb.exe` and, for Tizen 4.x, the Tizen Studio CLI into `build\tools\` automatically (`sdb` 4.2.36; web-cli 6.1, about 295 MB). Explicit `-Sdb` / `-Tizen` paths or `$env:SDB` / `$env:TIZEN` still take priority. Gzip is done in .NET, no external tool needed.
 
 **Build host (Linux)**
 - Go **1.27+** (module uses `go 1.27` and a `xray-core` pseudo-version resolved through the Go module proxy).
@@ -183,8 +183,8 @@ On every install the installer provisions the web panel password: it prompts wit
 
 `install.ps1` details:
 - RSA-2048 key generation and SHA-256 PKCS#1 signing use built-in `[System.Security.Cryptography.RSA]` (`.NET`), writing `private.pem` as PKCS#1 and `public.pem` as SubjectPublicKeyInfo PEM — byte-compatible with `scripts/sign.sh` / OpenSSL.
-- `sdb.exe` lookup order: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → standard Tizen Studio path `C:\tizen-studio\tools\sdb.exe`.
-- `tizen.bat` lookup order: `-Tizen <path>` → `$env:TIZEN` → `.\tizen.bat` → `C:\tizen-studio\tools\ide\bin\tizen.bat`.
+- `sdb.exe` lookup order: `-Sdb <path>` → `$env:SDB` → `.\sdb.exe` → standard Tizen Studio path `C:\tizen-studio\tools\sdb.exe` → auto-download to `build\tools\sdb.exe`.
+- `tizen.bat` lookup order: `-Tizen <path>` → `$env:TIZEN` → `.\tizen.bat` → `C:\tizen-studio\tools\ide\bin\tizen.bat` → auto-download Tizen Studio web-cli into `build\tools\tizen-studio`.
 - Always calls native `curl.exe` (not the PowerShell `curl` alias) and writes generated `.sh`/`.service` files with LF line endings and UTF-8 without BOM.
 
 ### Option B — build from source
@@ -301,7 +301,7 @@ Run the Go tests:
 cd client && go test ./...
 ```
 
-Pushing a version tag (`git tag v1.1.0 && git push origin v1.1.0`) runs the same build in GitHub Actions and attaches `samxraytv-v1.1.0.tar.gz` plus its `.sha256`, and `samxraytv-v1.1.0-tizen4-rootprobe4.wgt` plus its `.sha256`, to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `build/tizen4` (with `rootprobe4.wgt`), `tizen4`, `scripts/install.sh`, `scripts/install.ps1` and `scripts/sign.sh`; signing keys and certificates are generated locally on the user's machine and never leave it.
+Pushing a version tag (`git tag v1.1.1 && git push origin v1.1.1`) runs the same build in GitHub Actions and attaches `samxraytv-v1.1.1.tar.gz` plus its `.sha256`, and `samxraytv-v1.1.1-tizen4-rootprobe4.wgt` plus its `.sha256`, to the GitHub Release. The archive contains `build/tv`, `build/aroot` (unsigned `pkg.tar.gz`), `build/tizen4` (with `rootprobe4.wgt`), `tizen4`, `scripts/install.sh`, `scripts/install.ps1` and `scripts/sign.sh`; signing keys and certificates are generated locally on the user's machine and never leave it.
 
 ## 🔒 Security
 
