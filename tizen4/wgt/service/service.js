@@ -317,7 +317,20 @@ function spawnApp() {
     if (appChild === child) appChild = null;
   });
 }
+// launchpad-process-pool can boot as root before systemd's User=owner unit
+// takes over; the loader then creates /run/aul/apps/0/<pid> and fails ENOENT
+// unless the uid-0 apps dir exists. Recreate it on every watchdog tick.
+function ensureAulDirs() {
+  var cmd = '/bin/mkdir -p -m 0777 /run/aul/apps; ' +
+            '/usr/bin/chsmack -a "*" -t /run/aul/apps 2>/dev/null; ' +
+            '/bin/mkdir -p -m 0711 /run/aul/apps/0; ' +
+            '/usr/bin/chsmack -a User /run/aul/apps/0 2>/dev/null';
+  try { cp.execSync(cmd, { stdio: 'ignore' }); }
+  catch (e) { logLine('ensureAulDirs failed ' + e.message); }
+}
+
 function watchdogTick() {
+  ensureAulDirs();
   if (wdBusy) return;
   wdBusy = true;
   appHealthy(function (ok) {
@@ -375,6 +388,7 @@ logLine('service boot uid=' + process.getuid() + ' gid=' + process.getgid() + ' 
 
 ensureRoot(function (ok) {
   logLine('ensureRoot result=' + ok + ' uid=' + process.getuid());
+  ensureAulDirs();
   server.listen(PORT, '0.0.0.0', function () {
     try { fs.writeFileSync('/tmp/rootprobe-ready.log', diag()); } catch (e) {}
     logLine('listening on ' + PORT);
