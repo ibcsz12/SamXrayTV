@@ -1,0 +1,129 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPingViaProxy(t *testing.T) {
+	checkLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	go func() { _ = checkSrv.Serve(checkLn) }()
+	defer checkSrv.Close()
+
+	socksAddr, stopSocks := miniSOCKS5Proxy(t, checkLn.Addr().String())
+	defer stopSocks()
+	httpAddr, stopHTTP := miniHTTPProxy(t, fmt.Sprint(checkLn.Addr().(*net.TCPAddr).Port))
+	defer stopHTTP()
+
+	meta, err := parseManualLinks("socks5://"+socksAddr+"#S\nhttp://"+httpAddr+"#H\n", "")
+	if err != nil {
+		t.Fatalf("parse manual: %v", err)
+	}
+	oldURL := pingURL
+	pingURL = "http://check.invalid/generate_204"
+	defer func() { pingURL = oldURL }()
+
+	res := pingServersViaProxy(meta.Servers, []int{0, 1})
+	for i := 0; i < 2; i++ {
+		key := fmt.Sprint(i)
+		if res[key] < 1 {
+			t.Fatalf("server %d (%s): ping %d (%+v)", i, meta.Servers[i].Protocol, res[key], res)
+		}
+	}
+	// Single-index ping returns only that index.
+	one := pingServersViaProxy(meta.Servers, []int{1})
+	if len(one) != 1 || one["1"] < 1 {
+		t.Fatalf("single ping: %+v", one)
+	}
+}
+
+func TestPingModeAPI(t *testing.T) {
+	a := newTestApp(t)
+	if got := a.statusLocked().PingMode; got != "tcp" {
+		t.Fatalf("default ping mode = %q, want tcp", got)
+	}
+	post := func(mode string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"mode": mode})
+		req := httptest.NewRequest(http.MethodPost, "/api/pingmode", strings.NewReader(string(body)))
+		rec := httptest.NewRecorder()
+		a.handlePingMode(rec, req)
+		return rec
+	}
+	rec := post("proxy")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var st statusResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.PingMode != "proxy" {
+		t.Fatalf("ping mode = %q, want proxy", st.PingMode)
+	}
+	raw, err := os.ReadFile(filepath.Join(a.dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"pingMode": "proxy"`) {
+		t.Fatalf("pingMode not persisted: %s", raw)
+	}
+	// Unknown values fall back to tcp.
+	rec = post("garbage")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("garbage status %d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.PingMode != "tcp" {
+		t.Fatalf("garbage mode = %q, want tcp", st.PingMode)
+	}
+	// GET is rejected.
+	req := httptest.NewRequest(http.MethodGet, "/api/pingmode", nil)
+	rec = httptest.NewRecorder()
+	a.handlePingMode(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status %d", rec.Code)
+	}
+}
+
+func TestPingTCPStillWorks(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, c)
+			_ = c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	meta, err := parseManualLinks(fmt.Sprintf("socks5://127.0.0.1:%d#S\n", port), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := pingServersTCP(meta.Servers, []int{0})
+	if res["0"] < 1 {
+		t.Fatalf("tcp ping: %+v", res)
+	}
+}

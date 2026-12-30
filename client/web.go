@@ -12,9 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -52,6 +50,7 @@ type statusResp struct {
 	Subs      []SavedSub   `json:"subs"`
 	LastError string       `json:"lastError,omitempty"`
 	Iptables  bool         `json:"iptables"`
+	PingMode  string       `json:"pingMode"`
 }
 
 func (a *App) statusLocked() statusResp {
@@ -70,6 +69,7 @@ func (a *App) statusLocked() statusResp {
 		WebPage:   a.meta.WebPage,
 		LastError: a.lastErr,
 		Iptables:  !a.noIptables,
+		PingMode:  normalizePingMode(a.state.PingMode),
 		Subs:      append([]SavedSub{}, a.state.Subs...),
 	}
 	if a.inst != nil && a.startedAt > 0 {
@@ -116,6 +116,7 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/toggle", a.withAuth(a.handleToggle))
 	mux.HandleFunc("/api/ip", a.withAuth(a.handleIP))
 	mux.HandleFunc("/api/ping", a.withAuth(a.handlePing))
+	mux.HandleFunc("/api/pingmode", a.withAuth(a.handlePingMode))
 	mux.HandleFunc("/api/log", a.withAuth(a.handleLog))
 	return mux
 }
@@ -469,46 +470,45 @@ func (a *App) handlePing(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&req)
 	a.mu.Lock()
 	servers := append([]Server(nil), a.meta.Servers...)
+	mode := normalizePingMode(a.state.PingMode)
 	a.mu.Unlock()
-	type job struct {
-		idx int
-		srv Server
-	}
-	jobs := make([]job, 0, len(servers))
+	indexes := make([]int, 0, len(servers))
 	if req.Index >= 0 && req.Index < len(servers) {
-		jobs = append(jobs, job{req.Index, servers[req.Index]})
+		indexes = append(indexes, req.Index)
 	} else if req.Index < 0 {
-		for i, s := range servers {
-			jobs = append(jobs, job{i, s})
+		for i := range servers {
+			indexes = append(indexes, i)
 		}
 	}
-	res := make(map[string]int64, len(jobs))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 16)
-	for _, j := range jobs {
-		wg.Add(1)
-		go func(j job) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			start := time.Now()
-			conn, err := net.DialTimeout("tcp", net.JoinHostPort(j.srv.Address, strconv.Itoa(j.srv.Port)), 1500*time.Millisecond)
-			ms := int64(-1)
-			if err == nil {
-				ms = time.Since(start).Milliseconds()
-				if ms < 1 {
-					ms = 1
-				}
-				_ = conn.Close()
-			}
-			mu.Lock()
-			res[strconv.Itoa(j.idx)] = ms
-			mu.Unlock()
-		}(j)
+	var res map[string]int64
+	if mode == "proxy" {
+		res = pingServersViaProxy(servers, indexes)
+	} else {
+		res = pingServersTCP(servers, indexes)
 	}
-	wg.Wait()
-	writeJSON(w, http.StatusOK, map[string]any{"pings": res})
+	writeJSON(w, http.StatusOK, map[string]any{"pings": res, "mode": mode})
+}
+
+func (a *App) handlePingMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "плохой JSON"})
+		return
+	}
+	mode := normalizePingMode(req.Mode)
+	a.mu.Lock()
+	a.state.PingMode = mode
+	a.saveStateLocked()
+	a.log.Logf("режим пинга: %s", mode)
+	st := a.statusLocked()
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (a *App) handleLog(w http.ResponseWriter, r *http.Request) {
@@ -833,7 +833,7 @@ select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 
 .group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .group-toggle svg { width: 17px; height: 17px; transition: transform .18s ease; }
 .group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
-.group.collapsed .srv-list { display: none; }
+.srv-list { overflow: hidden; }
 .group-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; cursor: pointer; }
 .group-title { font-weight: 700; font-size: 14.5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .group-sub { font-size: 11.5px; color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
@@ -1058,6 +1058,19 @@ pre {
         </div>
       </div>
 
+      <div class="card wide">
+        <div class="lang-row">
+          <div class="lang-info">
+            <div class="card-title" data-i18n="settings_ping_title">Пинг</div>
+            <div class="muted small" data-i18n="settings_ping_desc">TCP — прямое TCP-подключение к серверу. Через прокси (GET) — два запроса на https://www.gstatic.com/generate_204 через каждый сервер, учитывается лучший результат; keep-alive выключен (режим double, как в Happ).</div>
+          </div>
+          <select id="pingModeSel" aria-label="Режим пинга" data-i18n-aria="settings_ping_title">
+            <option value="tcp" data-i18n="ping_mode_tcp">TCP</option>
+            <option value="proxy" data-i18n="ping_mode_proxy">Через прокси (GET)</option>
+          </select>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title" data-i18n="settings_connection">Соединение</div>
         <div class="kv"><span>VPN</span><strong id="setVpn">—</strong></div>
@@ -1179,6 +1192,10 @@ pre {
       settings_session: 'Сессия',
       settings_session_desc: 'Веб-панель SamXrayTV на порту 18080. Выход завершает только браузерную сессию — VPN продолжает работать.',
       settings_logout: 'Выйти из панели',
+      settings_ping_title: 'Пинг',
+      settings_ping_desc: 'TCP — прямое TCP-подключение к серверу. Через прокси (GET) — два запроса на https://www.gstatic.com/generate_204 через каждый сервер, учитывается лучший результат; keep-alive выключен (режим double, как в Happ).',
+      ping_mode_tcp: 'TCP',
+      ping_mode_proxy: 'Через прокси (GET)',
       settings_lang_title: 'Язык интерфейса',
       settings_lang_desc: 'Выберите язык веб-панели. По умолчанию — русский.',
       settings_no_subs: 'Сохранённых подписок пока нет — добавьте первую выше.',
@@ -1284,6 +1301,10 @@ pre {
       settings_session: 'Sesión',
       settings_session_desc: 'Panel web SamXrayTV en el puerto 18080. Cerrar sesión solo finaliza la sesión del navegador — la VPN sigue activa.',
       settings_logout: 'Cerrar sesión',
+      settings_ping_title: 'Ping',
+      settings_ping_desc: 'TCP — conexión TCP directa al servidor. Vía proxy (GET) — dos solicitudes a https://www.gstatic.com/generate_204 a través de cada servidor, se toma el mejor resultado; keep-alive desactivado (modo double, como en Happ).',
+      ping_mode_tcp: 'TCP',
+      ping_mode_proxy: 'Vía proxy (GET)',
       settings_lang_title: 'Idioma de la interfaz',
       settings_lang_desc: 'Elige el idioma del panel web. Por defecto: ruso.',
       settings_no_subs: 'Aún no hay suscripciones guardadas — añade la primera arriba.',
@@ -1389,6 +1410,10 @@ pre {
       settings_session: 'Session',
       settings_session_desc: 'SamXrayTV web panel on port 18080. Logging out ends only the browser session — the VPN keeps running.',
       settings_logout: 'Log out of panel',
+      settings_ping_title: 'Ping',
+      settings_ping_desc: 'TCP — direct TCP connection to the server. Via proxy (GET) — two requests to https://www.gstatic.com/generate_204 through each server, best result wins; keep-alive disabled (double mode, like Happ).',
+      ping_mode_tcp: 'TCP',
+      ping_mode_proxy: 'Via proxy (GET)',
       settings_lang_title: 'Interface language',
       settings_lang_desc: 'Choose the web panel language. Default is Russian.',
       settings_no_subs: 'No saved subscriptions yet — add the first one above.',
@@ -1646,7 +1671,7 @@ pre {
     $('srvCount').textContent = String((st.servers || []).length);
     if (lastIp) { $('ipLine').textContent = t('ip_external', { ip: lastIp }); $('setIp').textContent = lastIp; }
 
-    if (currentTab === 'servers') renderServers();
+    if (currentTab === 'servers' && !groupAnimating) renderServers();
     if (currentTab === 'settings') renderSettings();
     renderHomeExtras(st);
   }
@@ -1686,6 +1711,8 @@ pre {
         '</div>';
       }).join('');
     }
+    var pm = $('pingModeSel');
+    if (pm && document.activeElement !== pm) pm.value = S.pingMode || 'tcp';
     renderHomeExtras(S);
   }
 
@@ -1727,12 +1754,72 @@ pre {
   function saveCollapsed() {
     try { localStorage.setItem('samxray_collapsed', JSON.stringify(collapsedGroups)); } catch (e) {}
   }
-  function toggleGroup(key) {
-    if (!key) return;
-    if (collapsedGroups[key]) delete collapsedGroups[key];
-    else collapsedGroups[key] = 1;
+  var groupAnimating = false;
+  function toggleGroup(key, groupEl) {
+    if (!key || !groupEl || groupEl._anim) return;
+    var list = groupEl.querySelector('.srv-list');
+    if (!list) return;
+    var btn = groupEl.querySelector('.group-toggle');
+    var collapsing = !collapsedGroups[key];
+    if (collapsing) collapsedGroups[key] = 1;
+    else delete collapsedGroups[key];
     saveCollapsed();
-    renderServers();
+    var dur = 280;
+    groupAnimating = true;
+    groupEl._anim = true;
+    if (btn) btn.setAttribute('aria-expanded', collapsing ? 'false' : 'true');
+    var finish = function (collapse) {
+      list.style.transition = '';
+      list.style.height = '';
+      list.style.opacity = '';
+      list.style.display = collapse ? 'none' : '';
+      groupEl._anim = false;
+      groupAnimating = false;
+    };
+    if (collapsing) {
+      groupEl.classList.add('collapsed');
+      var start = list.offsetHeight;
+      list.style.overflow = 'hidden';
+      list.style.height = start + 'px';
+      list.style.opacity = '1';
+      void list.offsetHeight;
+      list.style.transition = 'height ' + dur + 'ms ease, opacity ' + (dur - 60) + 'ms ease';
+      list.style.height = '0px';
+      list.style.opacity = '0';
+      var done = false;
+      var end = function () {
+        if (done) return;
+        done = true;
+        list.removeEventListener('transitionend', onEnd);
+        clearTimeout(tm);
+        finish(true);
+      };
+      var onEnd = function (ev) { if (ev && ev.target !== list) return; end(); };
+      list.addEventListener('transitionend', onEnd);
+      var tm = setTimeout(end, dur + 100);
+    } else {
+      groupEl.classList.remove('collapsed');
+      list.style.display = '';
+      list.style.overflow = 'hidden';
+      list.style.height = '0px';
+      list.style.opacity = '0';
+      void list.offsetHeight;
+      var target = list.scrollHeight;
+      list.style.transition = 'height ' + dur + 'ms ease, opacity ' + dur + 'ms ease';
+      list.style.height = target + 'px';
+      list.style.opacity = '1';
+      var done2 = false;
+      var end2 = function () {
+        if (done2) return;
+        done2 = true;
+        list.removeEventListener('transitionend', onEnd2);
+        clearTimeout(tm2);
+        finish(false);
+      };
+      var onEnd2 = function (ev) { if (ev && ev.target !== list) return; end2(); };
+      list.addEventListener('transitionend', onEnd2);
+      var tm2 = setTimeout(end2, dur + 100);
+    }
   }
 
   function renderServers() {
@@ -1826,7 +1913,7 @@ pre {
             '</div></div>' +
             '<div class="group-actions">' + actions + '</div>' +
           '</div>' +
-          '<div class="srv-list">' + rows.join('') + '</div>' +
+          '<div class="srv-list"' + (collapsed ? ' style="display:none"' : '') + '>' + rows.join('') + '</div>' +
         '</div>'
       );
     }
@@ -2017,6 +2104,27 @@ pre {
   $('srvSearch').addEventListener('input', function () { renderServers(); });
   $('langSel').addEventListener('change', function () { applyLang(this.value); });
 
+  $('pingModeSel').addEventListener('change', function () {
+    var mode = this.value;
+    var sel = this;
+    sel.disabled = true;
+    api('/api/pingmode', { mode: mode }).then(function (r) {
+      if (r && r.error) {
+        $('errBox').hidden = false;
+        $('errBox').textContent = r.error;
+        return;
+      }
+      if (r && S) S.pingMode = r.pingMode || mode;
+      pings = {};
+      if (S && S.servers && S.servers.length) pingAll();
+    }).catch(function (e) {
+      $('errBox').hidden = false;
+      $('errBox').textContent = t('err_request', { e: e });
+    }).then(function () {
+      sel.disabled = false;
+    });
+  });
+
   $('serverGroups').addEventListener('click', function (ev) {
     var gb = ev.target.closest('button[data-gact]');
     if (gb) {
@@ -2029,7 +2137,7 @@ pre {
     }
     var tg = ev.target.closest('[data-gtoggle]');
     if (tg) {
-      toggleGroup(tg.getAttribute('data-gtoggle'));
+      toggleGroup(tg.getAttribute('data-gtoggle'), tg.closest('.group'));
       return;
     }
     var row = ev.target.closest('.srv-row[data-srv]');

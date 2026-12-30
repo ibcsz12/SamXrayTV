@@ -17,6 +17,7 @@ type State struct {
 	Selected int        `json:"selected"`
 	SubURL   string     `json:"subURL"`
 	Subs     []SavedSub `json:"subs,omitempty"`
+	PingMode string     `json:"pingMode,omitempty"`
 }
 
 // SavedSub is a subscription URL remembered by the panel so it can be
