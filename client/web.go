@@ -110,6 +110,7 @@ func (a *App) routes() *http.ServeMux {
 		_, _ = io.WriteString(w, indexHTML)
 	}))
 	mux.HandleFunc("/api/status", a.withAuth(a.handleStatus))
+	mux.HandleFunc("/api/speed", a.withAuth(a.handleSpeed))
 	mux.HandleFunc("/api/sub", a.withAuth(a.handleSub))
 	mux.HandleFunc("/api/manual", a.withAuth(a.handleManual))
 	mux.HandleFunc("/api/sub/delete", a.withAuth(a.handleSubDelete))
@@ -1037,7 +1038,7 @@ pre {
         <div class="stats">
           <div class="card stat">
             <div class="stat-ico up">↑</div>
-            <div id="statUp" class="stat-val">0 B</div>
+            <div id="statUp" class="stat-val">—</div>
             <div class="stat-label" data-i18n="stat_up">Отправлено</div>
           </div>
           <div class="card stat">
@@ -1047,7 +1048,7 @@ pre {
           </div>
           <div class="card stat">
             <div class="stat-ico down">↓</div>
-            <div id="statDown" class="stat-val">0 B</div>
+            <div id="statDown" class="stat-val">—</div>
             <div class="stat-label" data-i18n="stat_down">Получено</div>
           </div>
         </div>
@@ -1540,6 +1541,7 @@ pre {
   var lastIp = '';
   var busy = false;
   var pings = {};
+  var speed = { running: false, up: 0, down: 0, upTotal: 0, downTotal: 0 };
   var pingBusy = false;
   var pingFor = '';
 
@@ -1556,6 +1558,23 @@ pre {
     var i = -1;
     do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
     return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + units[i];
+  }
+  function fmtSpeed(bps) {
+    bps = Number(bps) || 0;
+    if (bps < 1) return '0 B/s';
+    return fmtBytes(Math.round(bps)) + '/s';
+  }
+  function renderSpeed() {
+    $('statUp').textContent = speed.running ? fmtSpeed(speed.up) : '—';
+    $('statDown').textContent = speed.running ? fmtSpeed(speed.down) : '—';
+    $('statUp').title = speed.running ? fmtBytes(speed.upTotal || 0) : '';
+  }
+  function pollSpeed() {
+    return api('/api/speed').then(function (sp) {
+      if (!sp) return;
+      speed = sp;
+      renderSpeed();
+    }).catch(function () {});
   }
   function fmtDur(sec) {
     sec = Math.max(0, Math.floor(Number(sec) || 0));
@@ -1682,8 +1701,7 @@ pre {
     $('pickAddr').textContent = sel ? (sel.address + ':' + sel.port) : (st.servers && st.servers.length ? t('pick_auto_addr') : t('pick_add_link'));
     $('pickAuto').hidden = !!sel || !(st.servers && st.servers.length);
 
-    $('statUp').textContent = fmtBytes(st.upload || 0);
-    $('statDown').textContent = fmtBytes(st.download || 0);
+    renderSpeed();
     var down = $('statDown');
     down.title = st.total ? t('traffic_limit_title', { v: fmtBytes(st.total) }) : '';
     $('statTime').textContent = running ? fmtDur(st.uptime) : '—';
@@ -2251,6 +2269,8 @@ pre {
 
   applyLang(lang);
   refresh();
+  pollSpeed();
+  setInterval(function () { if (!document.hidden) pollSpeed(); }, 1000);
   setInterval(function () { if (!document.hidden) refresh(); }, 5000);
 })();
 </script>

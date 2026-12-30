@@ -43,6 +43,7 @@ type App struct {
 	inst       *core.Instance
 	lastErr    string
 	log        *LogBuf
+	speed      speedMeter
 }
 
 func newApp(dir, listen string, noIpt bool) *App {

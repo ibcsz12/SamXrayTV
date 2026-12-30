@@ -136,6 +136,14 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
 		"routing":   routing,
+		// Per-inbound byte counters feed the live speed meter on the home view.
+		"stats": map[string]any{},
+		"policy": map[string]any{
+			"system": map[string]any{
+				"statsInboundUplink":   true,
+				"statsInboundDownlink": true,
+			},
+		},
 	}
 
 	if selected >= 0 {
