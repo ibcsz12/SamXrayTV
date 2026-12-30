@@ -555,6 +555,17 @@ button { cursor: pointer; }
 .lat.mid { color: var(--amber); border-color: rgba(210,153,34,.35); background: rgba(210,153,34,.10); }
 .lat.bad { color: #ff8b82; border-color: rgba(248,81,73,.35); background: var(--red-soft); }
 .lat.wait { color: var(--accent-2); border-color: rgba(56,139,253,.35); background: var(--accent-soft); }
+.lat-dots { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; width: 34px; opacity: 0; animation: latIn .2s ease forwards; animation-delay: var(--d, 0ms); }
+.lat-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-2); display: block; opacity: .35; animation: dotJump 1.9s infinite; animation-delay: var(--d, 0ms); }
+.lat-dots i:nth-child(2) { animation-delay: calc(var(--d, 0ms) + 300ms); }
+.lat-dots i:nth-child(3) { animation-delay: calc(var(--d, 0ms) + 600ms); }
+@keyframes latIn { to { opacity: 1; } }
+@keyframes dotJump {
+  0% { transform: translateY(0); opacity: .35; }
+  4% { transform: translateY(-5px); opacity: 1; }
+  8% { transform: translateY(0); opacity: .35; }
+  16%, 100% { transform: translateY(0); opacity: .35; }
+}
 .icon-btn {
   width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line);
   background: var(--card-2); color: var(--muted); font-size: 20px; line-height: 1;
@@ -1163,10 +1174,13 @@ pre {
   var ICON_PING = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 18.5a9 9 0 1 1 14.2 0"/><path d="m12 14 4.2-5.2"/><circle cx="12" cy="14" r="1.6" fill="currentColor" stroke="none"/><path d="M5.2 13.8h1.2M18.8 13.8h-1.2M8 9.3l.9.9M16 9.3l-.9.9M12 7.2v1.3"/></svg>';
   var ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10.2 10.8v5.4M13.8 10.8v5.4"/></svg>';
 
-  function latBadge(idx) {
+  function latBadge(idx, order) {
+    if (pingBusy) {
+      var d = Math.round((order || 0) * 22);
+      return '<span class="lat-dots" style="--d:' + d + 'ms" aria-label="Пинг…"><i></i><i></i><i></i></span>';
+    }
     var v = pings[idx];
-    if (v === undefined && !pingBusy) return '';
-    if (v === undefined) return '<span class="lat wait">…</span>';
+    if (v === undefined) return '';
     if (v < 0) return '<span class="lat bad" title="Нет ответа">timeout</span>';
     var cls = v < 120 ? 'ok' : (v < 350 ? 'mid' : 'bad');
     return '<span class="lat ' + cls + '">' + v + ' ms</span>';
@@ -1213,6 +1227,7 @@ pre {
       var grp = groups[g];
       var titleMatch = !q || grp.title.toLowerCase().indexOf(q) >= 0 || grp.url.toLowerCase().indexOf(q) >= 0;
       var rows = [];
+      var rowOrder = 0;
       if (grp.active) {
         if (!q || 'авто'.indexOf(q) >= 0 || titleMatch) {
           var autoSel = S.selected < 0;
@@ -1239,7 +1254,7 @@ pre {
                 (srv.security ? '<span class="chip sec">' + esc(srv.security.toUpperCase()) + '</span>' : '') +
                 '<span class="mono">' + esc(srv.address) + ':' + srv.port + '</span></span>' +
               '</span>' +
-              latBadge(srv.index) +
+              latBadge(srv.index, rowOrder++) +
               (isSel ? '<span class="srv-check">✓</span>' : '<span class="srv-arrow">›</span>') +
             '</button>'
           );
