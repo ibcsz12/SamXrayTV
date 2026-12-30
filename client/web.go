@@ -823,9 +823,18 @@ select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 13px 16px; background: rgba(22, 27, 34, .85); border-bottom: 1px solid var(--line-soft);
 }
-.group-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
-.group.active .group-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
-.group-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; }
+.group-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; margin: -4px 0 -4px -6px; padding: 0;
+  background: transparent; border: 0; border-radius: 7px; color: var(--muted);
+  cursor: pointer; flex: 0 0 auto; transition: color .12s, background .12s;
+}
+.group-toggle:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.group-toggle svg { width: 17px; height: 17px; transition: transform .18s ease; }
+.group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.group.collapsed .srv-list { display: none; }
+.group-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; cursor: pointer; }
 .group-title { font-weight: 700; font-size: 14.5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .group-sub { font-size: 11.5px; color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
 .group-actions { display: flex; gap: 8px; margin-left: auto; }
@@ -1174,6 +1183,7 @@ pre {
       settings_lang_desc: 'Выберите язык веб-панели. По умолчанию — русский.',
       settings_no_subs: 'Сохранённых подписок пока нет — добавьте первую выше.',
       badge_active: 'активна',
+      group_toggle: 'Свернуть или развернуть подписку',
       btn_update: 'Обновить',
       btn_connect: 'Подключить',
       btn_delete: 'Удалить',
@@ -1278,6 +1288,7 @@ pre {
       settings_lang_desc: 'Elige el idioma del panel web. Por defecto: ruso.',
       settings_no_subs: 'Aún no hay suscripciones guardadas — añade la primera arriba.',
       badge_active: 'activa',
+      group_toggle: 'Contraer o expandir suscripción',
       btn_update: 'Actualizar',
       btn_connect: 'Conectar',
       btn_delete: 'Eliminar',
@@ -1382,6 +1393,7 @@ pre {
       settings_lang_desc: 'Choose the web panel language. Default is Russian.',
       settings_no_subs: 'No saved subscriptions yet — add the first one above.',
       badge_active: 'active',
+      group_toggle: 'Collapse or expand subscription',
       btn_update: 'Update',
       btn_connect: 'Connect',
       btn_delete: 'Delete',
@@ -1677,6 +1689,7 @@ pre {
     renderHomeExtras(S);
   }
 
+  var ICON_CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
   var ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
   var ICON_PING = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 18.5a9 9 0 1 1 14.2 0"/><path d="m12 14 4.2-5.2"/><circle cx="12" cy="14" r="1.6" fill="currentColor" stroke="none"/><path d="M5.2 13.8h1.2M18.8 13.8h-1.2M8 9.3l.9.9M16 9.3l-.9.9M12 7.2v1.3"/></svg>';
   var ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10.2 10.8v5.4M13.8 10.8v5.4"/></svg>';
@@ -1707,6 +1720,19 @@ pre {
       pingBusy = false;
       if (currentTab === 'servers') renderServers();
     });
+  }
+
+  var collapsedGroups = {};
+  try { collapsedGroups = JSON.parse(localStorage.getItem('samxray_collapsed') || '{}') || {}; } catch (e) { collapsedGroups = {}; }
+  function saveCollapsed() {
+    try { localStorage.setItem('samxray_collapsed', JSON.stringify(collapsedGroups)); } catch (e) {}
+  }
+  function toggleGroup(key) {
+    if (!key) return;
+    if (collapsedGroups[key]) delete collapsedGroups[key];
+    else collapsedGroups[key] = 1;
+    saveCollapsed();
+    renderServers();
   }
 
   function renderServers() {
@@ -1787,10 +1813,14 @@ pre {
         actions = '<button type="button" class="btn btn-primary btn-mini" data-gact="use" data-url="' + esc(grp.url) + '">' + esc(t('btn_connect')) + '</button>' +
                   '<button type="button" class="btn btn-danger btn-mini btn-icon" data-gact="delete" data-url="' + esc(grp.url) + '" title="' + esc(t('title_delete')) + '" aria-label="' + esc(t('title_delete')) + '">' + ICON_TRASH + '</button>';
       }
+      var colKey = grp.url || '__active__';
+      var collapsed = !!collapsedGroups[colKey] && !q;
       html.push(
-        '<div class="group' + (grp.active ? ' active' : '') + '">' +
+        '<div class="group' + (grp.active ? ' active' : '') + (collapsed ? ' collapsed' : '') + '">' +
           '<div class="group-head">' +
-            '<div class="group-title-wrap"><span class="group-dot"></span><div>' +
+            '<div class="group-title-wrap" data-gtoggle="' + esc(colKey) + '">' +
+              '<button type="button" class="group-toggle" data-gtoggle="' + esc(colKey) + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '" title="' + esc(t('group_toggle')) + '" aria-label="' + esc(t('group_toggle')) + '">' + ICON_CHEVRON + '</button>' +
+              '<div>' +
               '<div class="group-title">' + esc(grp.title) + (grp.active ? ' <span class="badge">' + esc(t('badge_active')) + '</span>' : '') + '</div>' +
               '<div class="group-sub">' + esc(meta.filter(Boolean).join(' · ')) + '</div>' +
             '</div></div>' +
@@ -1995,6 +2025,11 @@ pre {
       if (act === 'use' || act === 'refresh') loadSub(url);
       else if (act === 'ping') pingAll();
       else if (act === 'delete') deleteSub(url);
+      return;
+    }
+    var tg = ev.target.closest('[data-gtoggle]');
+    if (tg) {
+      toggleGroup(tg.getAttribute('data-gtoggle'));
       return;
     }
     var row = ev.target.closest('.srv-row[data-srv]');
