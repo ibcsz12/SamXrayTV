@@ -6,7 +6,9 @@
   "repo_label": "ibcsz12",
   "source": "release",
   "branch": "main",
-  "flags": ["root"],
+  "flags": [
+    "root"
+  ],
   "assets": [
     {
       "match": "^samxraytv-v[0-9.]+-tizen4-rootprobe4[.]wgt$",
@@ -14,5 +16,5 @@
       "output_name": "SamXrayTV-Tizen4-rootprobe4.wgt"
     }
   ],
-  "preview_image": "https://raw.githubusercontent.com/ibcsz12/SamXrayTV/main/media/review-en/01_home_en.png"
+  "preview_image": "https://raw.githubusercontent.com/ibcsz12/SamXrayTV/main/media/screens/01-home.png"
 }
