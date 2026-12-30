@@ -435,13 +435,14 @@ systemctl --user restart samxraytv.service
 
 ### Формат подписки и протоколы
 
-SamXrayTV ожидает VLESS-подписку. Ответ может быть:
+SamXrayTV принимает HTTP(S)-подписку или ручной список ссылок, вставленный во вкладке **+ Добавить → Вручную** (`POST /api/manual` с `{"links": "...", "name": "..."}`; сохраняется как подписка `manual://<id>` в `manual-<id>.json` рядом с `state.json` и обновляется как обычная сохранённая подписка). Ответ может быть:
 
-- Base64-списком `vless://` URI или обычным текстовым списком `vless://` URI;
+- Base64 или обычным текстовым списком любых поддерживаемых URI по одному на строку;
+- `vless://`, `vmess://` (Base64 JSON), `trojan://`, `ss://` (SIP002 или legacy Base64), `socks5://` / `socks://` / `socks5h://` (а также `socks4://`), ссылки HTTP-прокси `http://` / `https://`, с авторизацией `user:pass` где нужно;
 - сжатым gzip (определяется по заголовкам ответа);
 - с необязательными данными `Subscription-Userinfo` (`upload=`, `download=`, `total=`, `expire=`), `profile-title`, `profile-web-page-url` и `announce`.
 
-Каждый `vless://` URI разбирается в запись сервера. Поддерживаемые параметры: `security` (`none`, `tls`, `reality`), `type` (`tcp`, `ws`, `grpc`, `http`), `flow` (`xtls-rprx-vision` для TCP), `sni`, `alpn`, `fp`, `pbk`, `sid`, `spx`, `path`, `host`, `serviceName`, `mode`, `encryption`.
+Поддерживаемые параметры транспорта: `security` (`none`, `tls`, `reality`), `type` (`tcp`/`raw`, `ws`, `grpc`, `http`/`h2` → xhttp, `xhttp`/`splithttp`, `httpupgrade`), `flow` (`xtls-rprx-vision` для TCP), `sni`, `alpn`, `fp`, `pbk`, `sid`, `spx`, `path`, `host`, `serviceName`, `mode`, `extra` (xhttp JSON), плюс поля протокола `id`/`encryption` (VLESS/VMess), `password` (Trojan/SS), `method` (SS), `user`/`pass` (SOCKS5/HTTP). Генерируемый конфиг Xray 26 использует плоский формат outbound `settings` (`address`/`port` прямо в `settings`, без legacy `vnext`/`servers`) и `xhttpSettings` для xhttp. Неподдерживаемые узлы в смешанной подписке пропускаются, пока не выбраны.
 
 Правила маршрутизации в генерируемом конфиге xray:
 

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,6 +27,7 @@ type serverView struct {
 	Index    int    `json:"index"`
 	Tag      string `json:"tag"`
 	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
 	Address  string `json:"address"`
 	Port     int    `json:"port"`
 	Security string `json:"security"`
@@ -76,7 +79,7 @@ func (a *App) statusLocked() statusResp {
 	}
 	for i, s := range a.meta.Servers {
 		st.Servers = append(st.Servers, serverView{
-			Index: i, Tag: s.Tag, Name: s.Name, Address: s.Address,
+			Index: i, Tag: s.Tag, Name: s.Name, Protocol: s.Protocol, Address: s.Address,
 			Port: s.Port, Security: s.Security, Type: s.Type,
 		})
 	}
@@ -107,6 +110,7 @@ func (a *App) routes() *http.ServeMux {
 	}))
 	mux.HandleFunc("/api/status", a.withAuth(a.handleStatus))
 	mux.HandleFunc("/api/sub", a.withAuth(a.handleSub))
+	mux.HandleFunc("/api/manual", a.withAuth(a.handleManual))
 	mux.HandleFunc("/api/sub/delete", a.withAuth(a.handleSubDelete))
 	mux.HandleFunc("/api/select", a.withAuth(a.handleSelect))
 	mux.HandleFunc("/api/toggle", a.withAuth(a.handleToggle))
@@ -151,14 +155,22 @@ func (a *App) handleSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subURL := strings.TrimSpace(req.URL)
-	if !strings.HasPrefix(subURL, "http://") && !strings.HasPrefix(subURL, "https://") {
+	isManual := strings.HasPrefix(subURL, "manual://")
+	if !isManual && !strings.HasPrefix(subURL, "http://") && !strings.HasPrefix(subURL, "https://") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ссылка должна начинаться с http:// или https://"})
 		return
 	}
 
 	a.mu.Lock()
-	a.log.Logf("загрузка подписки: %s", subURL)
-	meta, err := fetchSubscription(subURL)
+	var meta *SubMeta
+	var err error
+	if isManual {
+		a.log.Logf("загрузка ручной подписки: %s", subURL)
+		meta, err = loadManualMeta(a.dir, subURL)
+	} else {
+		a.log.Logf("загрузка подписки: %s", subURL)
+		meta, err = fetchSubscription(subURL)
+	}
 	if err != nil {
 		a.lastErr = "подписка: " + err.Error()
 		a.log.Logf("ошибка подписки: %v", err)
@@ -193,6 +205,98 @@ func (a *App) handleSub(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func manualPath(dir, subURL string) string {
+	id := strings.TrimPrefix(subURL, "manual://")
+	var b strings.Builder
+	for _, c := range id {
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') {
+			b.WriteRune(c)
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return filepath.Join(dir, "manual-"+b.String()+".json")
+}
+
+func loadManualMeta(dir, subURL string) (*SubMeta, error) {
+	p := manualPath(dir, subURL)
+	if p == "" {
+		return nil, errors.New("некорректная ручная подписка")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, errors.New("ручная подписка не найдена")
+	}
+	var meta SubMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, errors.New("ручная подписка повреждена")
+	}
+	if len(meta.Servers) == 0 {
+		return nil, errors.New("в ручной подписке нет серверов")
+	}
+	meta.URL = subURL
+	return &meta, nil
+}
+
+func (a *App) handleManual(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	var req struct {
+		Links string `json:"links"`
+		Name  string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<18)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "плохой JSON"})
+		return
+	}
+	meta, err := parseManualLinks(req.Links, req.Name)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	sum := sha1.Sum([]byte(req.Links))
+	id := "manual://" + hex.EncodeToString(sum[:6])
+	p := manualPath(a.dir, id)
+	if p == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "некорректная ручная подписка"})
+		return
+	}
+	meta.URL = id
+
+	a.mu.Lock()
+	if err := writeJSONFile(p, meta); err != nil {
+		a.mu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "не удалось сохранить: " + err.Error()})
+		return
+	}
+	a.log.Logf("ручная подписка: %q, серверов=%d", meta.Title, len(meta.Servers))
+	wasRunning := a.inst != nil
+	a.meta = *meta
+	a.state.SubURL = id
+	a.rememberSubLocked(id, meta.Title, meta.UpdatedAt, len(meta.Servers))
+	if a.state.Selected >= len(meta.Servers) {
+		a.state.Selected = -1
+	}
+	a.saveMetaLocked()
+	if wasRunning {
+		a.stopVPNLocked()
+		if err := a.startVPNLocked(); err != nil {
+			a.lastErr = err.Error()
+			a.state.Enabled = false
+			a.saveStateLocked()
+			a.log.Logf("перезапуск после ручной подписки: %v", err)
+		}
+	} else {
+		a.saveStateLocked()
+	}
+	st := a.statusLocked()
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (a *App) handleSubDelete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
@@ -218,6 +322,11 @@ func (a *App) handleSubDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.state.Subs = append(a.state.Subs[:idx], a.state.Subs[idx+1:]...)
+	if strings.HasPrefix(target, "manual://") {
+		if p := manualPath(a.dir, target); p != "" {
+			_ = os.Remove(p)
+		}
+	}
 	if a.state.SubURL == target {
 		if a.inst != nil || a.state.Enabled {
 			a.stopVPNLocked()
@@ -697,7 +806,13 @@ input[type="url"], input[type="text"], input:not([type]) {
   transition: border-color .15s, box-shadow .15s;
 }
 input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 253, .16); }
-input::placeholder { color: var(--dim); }
+input::placeholder, textarea::placeholder { color: var(--dim); }
+textarea { width: 100%; box-sizing: border-box; margin-top: 12px; background: var(--bg-deep); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; outline: none; resize: vertical; min-height: 120px; }
+textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 253, .16); }
+.modal-tabs { display: flex; gap: 6px; margin: 12px 0 10px; border-bottom: 1px solid var(--line-soft); }
+.modal-tab { background: transparent; border: 0; color: var(--muted); font-size: 13px; font-weight: 600; padding: 8px 12px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.modal-tab.on { color: var(--accent-2); border-bottom-color: var(--accent); }
+.modal-tab:hover { color: var(--text); }
 select { background: var(--bg-deep); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; font: inherit; font-size: 14px; outline: none; cursor: pointer; min-width: 160px; }
 select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 139, 253, .16); }
 .lang-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
@@ -962,8 +1077,18 @@ pre {
       <div class="card-title" style="margin:0" data-i18n="modal_new_sub">Новая подписка</div>
       <button type="button" class="icon-btn" id="modalClose" aria-label="Закрыть" data-i18n-aria="modal_close">×</button>
     </div>
-    <div class="muted small" data-i18n="modal_sub_desc">Вставьте ссылку на подписку — панель скачает список VLESS-серверов.</div>
-    <input id="modalUrl" type="url" placeholder="https://..." autocomplete="off">
+    <div class="modal-tabs" role="tablist">
+      <button type="button" class="modal-tab on" id="mTabSub" data-mtab="sub" data-i18n="modal_tab_sub">Подписка</button>
+      <button type="button" class="modal-tab" id="mTabManual" data-mtab="manual" data-i18n="modal_tab_manual">Вручную</button>
+    </div>
+    <div id="mPaneSub">
+      <div class="muted small" data-i18n="modal_sub_desc">Вставьте ссылку на подписку — панель скачает список серверов.</div>
+      <input id="modalUrl" type="url" placeholder="https://..." autocomplete="off">
+    </div>
+    <div id="mPaneManual" hidden>
+      <div class="muted small" data-i18n="modal_manual_desc">Вставьте прокси или конфиги по одной ссылке на строку: vless://, vmess://, trojan://, ss://, socks5://, http:// (порт обязателен).</div>
+      <textarea id="modalLinks" rows="6" placeholder="socks5://192.168.0.152:10808#Test SOCKS5&#10;http://192.168.0.152:10809#Test HTTP" spellcheck="false"></textarea>
+    </div>
     <div id="modalErr" class="err"></div>
     <div class="row" style="margin-top:14px">
       <button type="button" class="btn btn-primary" id="modalAdd" data-i18n="modal_load">Загрузить</button>
@@ -1077,6 +1202,11 @@ pre {
       modal_loading: 'Загрузка…',
       modal_load: 'Загрузить',
       modal_cancel: 'Отмена',
+      modal_tab_sub: 'Подписка',
+      modal_tab_manual: 'Вручную',
+      modal_manual_desc: 'Вставьте прокси или конфиги по одной ссылке на строку: vless://, vmess://, trojan://, ss://, socks5://, http:// (порт обязателен).',
+      modal_add_manual: 'Добавить',
+      manual_empty: 'Вставьте хотя бы одну ссылку',
       log_title: 'Журнал',
       log_desc: 'Последние записи панели и Xray',
       log_refresh: 'Обновить журнал',
@@ -1176,6 +1306,11 @@ pre {
       modal_loading: 'Cargando…',
       modal_load: 'Cargar',
       modal_cancel: 'Cancelar',
+      modal_tab_sub: 'Suscripción',
+      modal_tab_manual: 'Manual',
+      modal_manual_desc: 'Pega proxies o configuraciones, un enlace por línea: vless://, vmess://, trojan://, ss://, socks5://, http:// (puerto obligatorio).',
+      modal_add_manual: 'Añadir',
+      manual_empty: 'Pega al menos un enlace',
       log_title: 'Registro',
       log_desc: 'Últimas entradas del panel y Xray',
       log_refresh: 'Actualizar registro',
@@ -1275,6 +1410,11 @@ pre {
       modal_loading: 'Loading…',
       modal_load: 'Load',
       modal_cancel: 'Cancel',
+      modal_tab_sub: 'Subscription',
+      modal_tab_manual: 'Manual',
+      modal_manual_desc: 'Paste proxies or configs, one link per line: vless://, vmess://, trojan://, ss://, socks5://, http:// (port required).',
+      modal_add_manual: 'Add',
+      manual_empty: 'Paste at least one link',
       log_title: 'Log',
       log_desc: 'Latest panel and Xray entries',
       log_refresh: 'Refresh log',
@@ -1368,12 +1508,20 @@ pre {
     }
     return s.trim() || String(name || '');
   }
+  function protoLabel(p) {
+    p = String(p || 'vless').toLowerCase();
+    if (p === 'shadowsocks') return 'SS';
+    if (p === 'socks') return 'SOCKS5';
+    return p.toUpperCase();
+  }
   function protoChips(s) {
     if (!s) return '';
-    var parts = [];
-    parts.push('<span class="chip">VLESS</span>');
-    parts.push('<span class="chip type">' + esc((s.type || 'tcp').toUpperCase()) + '</span>');
-    if (s.security) parts.push('<span class="chip sec">' + esc(s.security.toUpperCase()) + '</span>');
+    var p = String(s.protocol || 'vless').toLowerCase();
+    var parts = ['<span class="chip">' + esc(protoLabel(p)) + '</span>'];
+    if (p === 'vless' || p === 'vmess' || p === 'trojan' || p === 'shadowsocks') {
+      if (s.type) parts.push('<span class="chip type">' + esc(String(s.type).toUpperCase()) + '</span>');
+      if (s.security && s.security !== 'none') parts.push('<span class="chip sec">' + esc(String(s.security).toUpperCase()) + '</span>');
+    }
     return parts.join('');
   }
   function selectedServer() {
@@ -1602,7 +1750,7 @@ pre {
         }
         for (var s = 0; s < grp.servers.length; s++) {
           var srv = grp.servers[s];
-          var hay = (srv.name + ' ' + srv.address + ' ' + (srv.type || '') + ' ' + (srv.security || '')).toLowerCase();
+          var hay = (srv.name + ' ' + srv.address + ' ' + (srv.protocol || '') + ' ' + (srv.type || '') + ' ' + (srv.security || '')).toLowerCase();
           if (q && hay.indexOf(q) < 0 && !titleMatch) continue;
           var isSel = S.selected === srv.index;
           rows.push(
@@ -1610,8 +1758,7 @@ pre {
               '<span class="flag sm">' + esc(flagOf(srv.name)) + '</span>' +
               '<span class="srv-main">' +
                 '<span class="srv-name">' + esc(cleanName(srv.name)) + '</span>' +
-                '<span class="srv-meta"><span class="chip">VLESS</span><span class="chip type">' + esc((srv.type || 'tcp').toUpperCase()) + '</span>' +
-                (srv.security ? '<span class="chip sec">' + esc(srv.security.toUpperCase()) + '</span>' : '') +
+                '<span class="srv-meta">' + protoChips(srv) +
                 '<span class="mono">' + esc(srv.address) + ':' + srv.port + '</span></span>' +
               '</span>' +
               latBadge(srv.index, rowOrder++) +
@@ -1658,6 +1805,44 @@ pre {
     $('serversSummary').textContent = t('servers_summary', { n: servers.length, m: Math.max(1, groups.length) }) + (q ? t('servers_found', { k: totalShown }) : '');
   }
 
+  var modalMode = 'sub';
+  function syncModalBtn() {
+    var b = $('modalAdd');
+    var key = modalMode === 'sub' ? 'modal_load' : 'modal_add_manual';
+    b.setAttribute('data-i18n', key);
+    b.textContent = t(key);
+  }
+  function showModalPane(mode) {
+    modalMode = mode === 'manual' ? 'manual' : 'sub';
+    $('mTabSub').classList.toggle('on', modalMode === 'sub');
+    $('mTabManual').classList.toggle('on', modalMode === 'manual');
+    $('mPaneSub').hidden = modalMode !== 'sub';
+    $('mPaneManual').hidden = modalMode !== 'manual';
+    $('modalErr').textContent = '';
+    syncModalBtn();
+  }
+
+  function addManual() {
+    var text = ($('modalLinks').value || '').trim();
+    if (!text) { $('modalErr').textContent = t('manual_empty'); return; }
+    var b = $('modalAdd');
+    b.disabled = true;
+    b.textContent = t('modal_loading');
+    $('modalErr').textContent = '';
+    api('/api/manual', { links: text }).then(function (r) {
+      if (r && r.error) { $('modalErr').textContent = r.error; return; }
+      render(r);
+      loadLog();
+      $('modal').hidden = true;
+      $('modalLinks').value = '';
+    }).catch(function (e) {
+      $('modalErr').textContent = t('err_request', { e: e });
+    }).then(function () {
+      b.disabled = false;
+      syncModalBtn();
+    });
+  }
+
   function loadSub(url, onDone) {
     var u = String(url || '').trim();
     if (!u) return;
@@ -1677,7 +1862,8 @@ pre {
       $('modalErr').textContent = t('err_request', { e: e });
       if (onDone) onDone(false);
     }).then(function () {
-      modalAdd.disabled = false; modalAdd.textContent = t('modal_load');
+      modalAdd.disabled = false;
+      syncModalBtn();
     });
   }
 
@@ -1763,15 +1949,17 @@ pre {
   }
   $('btnAdd').addEventListener('click', function () {
     $('modal').hidden = false;
-    $('modalErr').textContent = '';
-    var inp = $('modalUrl');
-    inp.value = '';
+    showModalPane(modalMode);
+    var inp = modalMode === 'sub' ? $('modalUrl') : $('modalLinks');
     setTimeout(function () { inp.focus(); }, 30);
   });
+  $('mTabSub').addEventListener('click', function () { showModalPane('sub'); });
+  $('mTabManual').addEventListener('click', function () { showModalPane('manual'); });
   $('modalClose').addEventListener('click', function () { $('modal').hidden = true; });
   $('modalCancel').addEventListener('click', function () { $('modal').hidden = true; });
   $('modal').addEventListener('click', function (ev) { if (ev.target === this) this.hidden = true; });
   $('modalAdd').addEventListener('click', function () {
+    if (modalMode === 'manual') { addManual(); return; }
     loadSub($('modalUrl').value, function (ok) {
       if (ok) { $('modal').hidden = true; $('modalUrl').value = ''; }
     });

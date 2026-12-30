@@ -19,6 +19,14 @@ const (
 	probeURL       = "https://www.gstatic.com/generate_204"
 )
 
+// Tests that boot a real xray instance on a busy host override these.
+var (
+	xrayRedirectPort   = redirectPort
+	xrayDNSInboundPort = dnsInboundPort
+	xraySocksPort      = socksPort
+	xrayHTTPProxyPort  = httpProxyPort
+)
+
 func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 	if len(meta.Servers) == 0 {
 		return nil, errors.New("нет серверов в подписке")
@@ -31,7 +39,7 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		{
 			"tag":      "redirect-in",
 			"listen":   "127.0.0.1",
-			"port":     redirectPort,
+			"port":     xrayRedirectPort,
 			"protocol": "dokodemo-door",
 			"settings": map[string]any{
 				"network":        "tcp,udp",
@@ -45,7 +53,7 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		{
 			"tag":      "dns-in",
 			"listen":   "127.0.0.1",
-			"port":     dnsInboundPort,
+			"port":     xrayDNSInboundPort,
 			"protocol": "dokodemo-door",
 			"settings": map[string]any{
 				"address": dnsServerIP,
@@ -56,7 +64,7 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		{
 			"tag":      "socks-in",
 			"listen":   "127.0.0.1",
-			"port":     socksPort,
+			"port":     xraySocksPort,
 			"protocol": "socks",
 			"settings": map[string]any{
 				"auth": "noauth",
@@ -66,7 +74,7 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 		{
 			"tag":      "http-in",
 			"listen":   "127.0.0.1",
-			"port":     httpProxyPort,
+			"port":     xrayHTTPProxyPort,
 			"protocol": "http",
 		},
 	}
@@ -160,30 +168,82 @@ func buildXrayConfig(meta *SubMeta, selected int, dir string) ([]byte, error) {
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
+func defaultString(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
+}
+
 func buildOutbound(s *Server, tag string) (map[string]any, error) {
-	settings := map[string]any{
-		"address":    s.Address,
-		"port":       s.Port,
-		"id":         s.UUID,
-		"encryption": s.Encryption,
+	protocol := strings.ToLower(strings.TrimSpace(s.Protocol))
+	if protocol == "" {
+		protocol = "vless"
 	}
-	if s.Flow != "" && s.Type == "tcp" {
-		settings["flow"] = s.Flow
-	}
-	ob := map[string]any{
-		"tag":      tag,
-		"protocol": s.Protocol,
-		"settings": settings,
-	}
-	network := s.Type
+	network := normalizeNetwork(s.Type)
 	if network == "" {
 		network = "tcp"
 	}
+
+	settings := map[string]any{
+		"address": s.Address,
+		"port":    s.Port,
+	}
+	switch protocol {
+	case "vless":
+		settings["id"] = s.UUID
+		settings["encryption"] = defaultString(s.Encryption, "none")
+		if s.Flow != "" && network == "tcp" {
+			settings["flow"] = s.Flow
+		}
+	case "vmess":
+		if s.UUID == "" {
+			return nil, errors.New("vmess: нет UUID")
+		}
+		settings["id"] = s.UUID
+		settings["security"] = defaultString(s.Encryption, "auto")
+	case "trojan":
+		if s.Password == "" {
+			return nil, errors.New("trojan: нет пароля")
+		}
+		settings["password"] = s.Password
+	case "shadowsocks":
+		if s.Method == "" || s.Password == "" {
+			return nil, errors.New("shadowsocks: нет метода или пароля")
+		}
+		settings["method"] = s.Method
+		settings["password"] = s.Password
+	case "socks":
+		if s.Username != "" {
+			settings["user"] = s.Username
+			settings["pass"] = s.Password
+		}
+	case "http":
+		if s.Username != "" {
+			settings["user"] = s.Username
+			settings["pass"] = s.Password
+		}
+	default:
+		return nil, errors.New("неизвестный протокол: " + s.Protocol)
+	}
+
+	security := strings.ToLower(strings.TrimSpace(s.Security))
+	if security == "" {
+		security = "none"
+	}
+	if protocol == "shadowsocks" || protocol == "socks" {
+		network = "tcp"
+		security = "none"
+	}
+	if protocol == "http" && network != "tcp" {
+		network = "tcp"
+	}
+
 	ss := map[string]any{
 		"network":  network,
-		"security": s.Security,
+		"security": security,
 	}
-	switch s.Security {
+	switch security {
 	case "tls":
 		tls := map[string]any{}
 		if s.SNI != "" {
@@ -200,6 +260,9 @@ func buildOutbound(s *Server, tag string) (map[string]any, error) {
 		}
 		ss["tlsSettings"] = tls
 	case "reality":
+		if s.PublicKey == "" {
+			return nil, errors.New("reality: нет публичного ключа")
+		}
 		rs := map[string]any{}
 		if s.SNI != "" {
 			rs["serverName"] = s.SNI
@@ -207,9 +270,7 @@ func buildOutbound(s *Server, tag string) (map[string]any, error) {
 		if s.Fingerprint != "" {
 			rs["fingerprint"] = s.Fingerprint
 		}
-		if s.PublicKey != "" {
-			rs["publicKey"] = s.PublicKey
-		}
+		rs["publicKey"] = s.PublicKey
 		if s.ShortID != "" {
 			rs["shortId"] = s.ShortID
 		}
@@ -217,7 +278,7 @@ func buildOutbound(s *Server, tag string) (map[string]any, error) {
 			rs["spiderX"] = s.SpiderX
 		}
 		ss["realitySettings"] = rs
-	case "none", "":
+	case "none":
 		ss["security"] = "none"
 	default:
 		return nil, errors.New("неизвестный security: " + s.Security)
@@ -225,37 +286,56 @@ func buildOutbound(s *Server, tag string) (map[string]any, error) {
 
 	switch network {
 	case "ws":
-		ws := map[string]any{"path": "/"}
-		if s.Path != "" {
-			ws["path"] = s.Path
-		}
+		ws := map[string]any{"path": defaultString(s.Path, "/")}
 		if s.Host != "" {
 			ws["host"] = s.Host
 		}
 		ss["wsSettings"] = ws
+	case "httpupgrade":
+		hu := map[string]any{"path": defaultString(s.Path, "/")}
+		if s.Host != "" {
+			hu["host"] = s.Host
+		}
+		ss["httpupgradeSettings"] = hu
 	case "grpc":
 		gs := map[string]any{}
 		if s.ServiceName != "" {
 			gs["serviceName"] = s.ServiceName
+		} else if s.Path != "" {
+			gs["serviceName"] = s.Path
 		}
 		if strings.EqualFold(s.Mode, "multi") {
 			gs["multiMode"] = true
 		}
 		ss["grpcSettings"] = gs
-	case "http":
-		hs := map[string]any{}
-		if s.Path != "" {
-			hs["path"] = []string{s.Path}
+	case "xhttp":
+		xs := map[string]any{
+			"path": defaultString(s.Path, "/"),
+			"mode": defaultString(s.XHTTPMode, "auto"),
 		}
-		if s.Host != "" {
-			hs["host"] = []string{s.Host}
+		host := s.Host
+		if host == "" {
+			host = s.Address
 		}
-		ss["httpSettings"] = hs
+		if host != "" {
+			xs["host"] = host
+		}
+		if len(s.XHTTPExtra) > 0 {
+			xs["extra"] = s.XHTTPExtra
+		}
+		ss["xhttpSettings"] = xs
 	case "tcp":
+	case "kcp":
+		return nil, errors.New("транспорт kcp не поддерживается")
 	default:
 		return nil, errors.New("неизвестный транспорт: " + network)
 	}
-	ob["streamSettings"] = ss
+	ob := map[string]any{
+		"tag":            tag,
+		"protocol":       protocol,
+		"settings":       settings,
+		"streamSettings": ss,
+	}
 	return ob, nil
 }
 

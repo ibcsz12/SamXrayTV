@@ -435,13 +435,14 @@ systemctl --user restart samxraytv.service
 
 ### Subscription format & protocols
 
-SamXrayTV expects a VLESS subscription URL. The response can be:
+SamXrayTV accepts an HTTP(S) subscription URL or a manual list of proxy/config links pasted in **+ Добавить → Вручную** (`POST /api/manual` with `{"links": "...", "name": "..."}`; stored as a `manual://<id>` subscription in `manual-<id>.json` next to `state.json` and refreshed like any other saved subscription). The response can be:
 
-- a Base64-encoded list of `vless://` URIs, or a plain-text list of `vless://` URIs;
+- a Base64-encoded or plain-text list of any supported URI, one per line;
+- `vless://`, `vmess://` (Base64 JSON), `trojan://`, `ss://` (SIP002 or legacy Base64), `socks5://` / `socks://` / `socks5h://` (also `socks4://`), `http://` / `https://` proxy links, with `user:pass` auth where needed;
 - optionally gzip-compressed (detected from the response headers);
 - with optional `Subscription-Userinfo` data (`upload=`, `download=`, `total=`, `expire=`), `profile-title`, `profile-web-page-url` and `announce` headers.
 
-Each `vless://` URI is parsed into a server entry. Supported parameters: `security` (`none`, `tls`, `reality`), `type` (`tcp`, `ws`, `grpc`, `http`), `flow` (`xtls-rprx-vision` for TCP), `sni`, `alpn`, `fp`, `pbk`, `sid`, `spx`, `path`, `host`, `serviceName`, `mode`, `encryption`.
+Supported stream parameters: `security` (`none`, `tls`, `reality`), `type` (`tcp`/`raw`, `ws`, `grpc`, `http`/`h2` → xhttp, `xhttp`/`splithttp`, `httpupgrade`), `flow` (`xtls-rprx-vision` for TCP), `sni`, `alpn`, `fp`, `pbk`, `sid`, `spx`, `path`, `host`, `serviceName`, `mode`, `extra` (xhttp JSON), plus protocol fields `id`/`encryption` (VLESS/VMess), `password` (Trojan/SS), `method` (SS), `user`/`pass` (SOCKS5/HTTP). The generated Xray 26 config uses the flat outbound `settings` layout (`address`/`port` directly, no legacy `vnext`/`servers`) and `xhttpSettings` for xhttp. Unsupported nodes in a mixed subscription are skipped unless selected.
 
 Routing rules in the generated xray config:
 
