@@ -27,11 +27,13 @@ var proxyPingTimeout = 4 * time.Second
 // is a weak ARM box; each probe holds a transport through the same xray core.
 var proxyPingConcurrency = 32
 
+// normalizePingMode keeps the Happ-style proxy GET probe as the default; only
+// an explicit "tcp" opts out.
 func normalizePingMode(m string) string {
-	if m == "proxy" {
-		return "proxy"
+	if m == "tcp" {
+		return "tcp"
 	}
-	return "tcp"
+	return "proxy"
 }
 
 // pingServersTCP probes each server with a direct TCP dial and reports each

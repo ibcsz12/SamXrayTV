@@ -1109,8 +1109,8 @@ pre {
             <div class="muted small" data-i18n="settings_ping_desc">TCP — прямое TCP-подключение к серверу. Через прокси (GET) — два запроса на https://www.gstatic.com/generate_204 через каждый сервер, учитывается лучший результат; keep-alive выключен (режим double, как в Happ).</div>
           </div>
           <select id="pingModeSel" aria-label="Режим пинга" data-i18n-aria="settings_ping_title">
+            <option value="proxy" data-i18n="ping_mode_proxy" selected>Через прокси (GET)</option>
             <option value="tcp" data-i18n="ping_mode_tcp">TCP</option>
-            <option value="proxy" data-i18n="ping_mode_proxy">Через прокси (GET)</option>
           </select>
         </div>
       </div>
@@ -1237,7 +1237,7 @@ pre {
       settings_session_desc: 'Веб-панель SamXrayTV на порту 18080. Выход завершает только браузерную сессию — VPN продолжает работать.',
       settings_logout: 'Выйти из панели',
       settings_ping_title: 'Пинг',
-      settings_ping_desc: 'TCP — прямое TCP-подключение к серверу. Через прокси (GET) — два запроса на https://www.gstatic.com/generate_204 через каждый сервер, учитывается лучший результат; keep-alive выключен (режим double, как в Happ).',
+      settings_ping_desc: 'Через прокси (GET) — GET https://www.gstatic.com/generate_204 через каждый сервер, keep-alive выключен, повтор только при быстрой ошибке; режим по умолчанию, как в Happ. TCP — прямое TCP-подключение к серверу.',
       ping_mode_tcp: 'TCP',
       ping_mode_proxy: 'Через прокси (GET)',
       settings_lang_title: 'Язык интерфейса',
@@ -1346,7 +1346,7 @@ pre {
       settings_session_desc: 'Panel web SamXrayTV en el puerto 18080. Cerrar sesión solo finaliza la sesión del navegador — la VPN sigue activa.',
       settings_logout: 'Cerrar sesión',
       settings_ping_title: 'Ping',
-      settings_ping_desc: 'TCP — conexión TCP directa al servidor. Vía proxy (GET) — dos solicitudes a https://www.gstatic.com/generate_204 a través de cada servidor, se toma el mejor resultado; keep-alive desactivado (modo double, como en Happ).',
+      settings_ping_desc: 'Vía proxy (GET) — GET a https://www.gstatic.com/generate_204 a través de cada servidor, keep-alive desactivado, reintento solo ante error rápido; modo por defecto, como en Happ. TCP — conexión TCP directa al servidor.',
       ping_mode_tcp: 'TCP',
       ping_mode_proxy: 'Vía proxy (GET)',
       settings_lang_title: 'Idioma de la interfaz',
@@ -1455,7 +1455,7 @@ pre {
       settings_session_desc: 'SamXrayTV web panel on port 18080. Logging out ends only the browser session — the VPN keeps running.',
       settings_logout: 'Log out of panel',
       settings_ping_title: 'Ping',
-      settings_ping_desc: 'TCP — direct TCP connection to the server. Via proxy (GET) — two requests to https://www.gstatic.com/generate_204 through each server, best result wins; keep-alive disabled (double mode, like Happ).',
+      settings_ping_desc: 'Via proxy (GET) — GET https://www.gstatic.com/generate_204 through each server, keep-alive disabled, retry only on a fast failure; default mode, like Happ. TCP — direct TCP connection to the server.',
       ping_mode_tcp: 'TCP',
       ping_mode_proxy: 'Via proxy (GET)',
       settings_lang_title: 'Interface language',
@@ -1773,7 +1773,7 @@ pre {
       }).join('');
     }
     var pm = $('pingModeSel');
-    if (pm && document.activeElement !== pm) pm.value = S.pingMode || 'tcp';
+    if (pm && document.activeElement !== pm) pm.value = S.pingMode || 'proxy';
     renderHomeExtras(S);
   }
 

@@ -53,8 +53,8 @@ func TestPingViaProxy(t *testing.T) {
 
 func TestPingModeAPI(t *testing.T) {
 	a := newTestApp(t)
-	if got := a.statusLocked().PingMode; got != "tcp" {
-		t.Fatalf("default ping mode = %q, want tcp", got)
+	if got := a.statusLocked().PingMode; got != "proxy" {
+		t.Fatalf("default ping mode = %q, want proxy", got)
 	}
 	post := func(mode string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]string{"mode": mode})
@@ -63,7 +63,7 @@ func TestPingModeAPI(t *testing.T) {
 		a.handlePingMode(rec, req)
 		return rec
 	}
-	rec := post("proxy")
+	rec := post("tcp")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
@@ -71,17 +71,17 @@ func TestPingModeAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.PingMode != "proxy" {
-		t.Fatalf("ping mode = %q, want proxy", st.PingMode)
+	if st.PingMode != "tcp" {
+		t.Fatalf("ping mode = %q, want tcp", st.PingMode)
 	}
 	raw, err := os.ReadFile(filepath.Join(a.dir, "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"pingMode": "proxy"`) {
+	if !strings.Contains(string(raw), `"pingMode": "tcp"`) {
 		t.Fatalf("pingMode not persisted: %s", raw)
 	}
-	// Unknown values fall back to tcp.
+	// Unknown values fall back to the proxy default.
 	rec = post("garbage")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("garbage status %d", rec.Code)
@@ -89,8 +89,8 @@ func TestPingModeAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.PingMode != "tcp" {
-		t.Fatalf("garbage mode = %q, want tcp", st.PingMode)
+	if st.PingMode != "proxy" {
+		t.Fatalf("garbage mode = %q, want proxy", st.PingMode)
 	}
 	// GET is rejected.
 	req := httptest.NewRequest(http.MethodGet, "/api/pingmode", nil)
@@ -145,6 +145,7 @@ func TestPingStream(t *testing.T) {
 	}()
 	port := ln.Addr().(*net.TCPAddr).Port
 	a := newTestApp(t)
+	a.state.PingMode = "tcp"
 	a.meta.Servers = []Server{
 		{Name: "live", Address: "127.0.0.1", Port: port, Protocol: "socks5"},
 		{Name: "dead", Address: "127.0.0.1", Port: 1, Protocol: "socks5"},
