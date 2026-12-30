@@ -109,7 +109,7 @@ button:disabled { opacity: .5; cursor: default; transform: none; box-shadow: non
 .power-wrap {
   position: relative;
   width: 236px; height: 236px;
-  display: grid; place-items: center;
+  display: flex; align-items: center; justify-content: center;
   margin: 0 0 2px;
 }
 .power-ring {
@@ -130,12 +130,13 @@ button:disabled { opacity: .5; cursor: default; transform: none; box-shadow: non
     radial-gradient(circle at 50% 35%, rgba(88, 166, 255, .18), transparent 62%),
     linear-gradient(160deg, #1c2532, #131a24);
   color: var(--accent-2);
-  display: grid; place-items: center;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; line-height: 0;
   box-shadow: 0 0 0 10px rgba(56, 139, 253, .06), 0 0 34px rgba(56, 139, 253, .22), inset 0 1px 0 rgba(255, 255, 255, .08);
   transition: color .25s, border-color .25s, box-shadow .25s, background .25s, transform .1s;
 }
 .power svg {
-  width: 68px; height: 68px;
+  width: 68px; height: 68px; display: block;
   stroke: currentColor; stroke-width: 2.2; fill: none; stroke-linecap: round;
   filter: drop-shadow(0 0 10px rgba(56, 139, 253, .45));
 }
