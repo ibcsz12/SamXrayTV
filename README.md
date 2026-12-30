@@ -14,6 +14,12 @@
 
 </div>
 
+<div align="center">
+  <img alt="SamXrayTV web panel" src="./media/panel.png" width="640">
+  <br>
+  <sub>SamXrayTV web panel</sub>
+</div>
+
 # SamXrayTV
 
 **SamXrayTV** is a lightweight, self-contained VLESS VPN client for Samsung Tizen Smart TVs. It runs [xray-core](https://github.com/XTLS/Xray-core) directly on the TV, intercepts the TV's outbound traffic with `iptables`, exposes a small responsive web panel on port `18080`, blocks ads with a hosts file, and comes back automatically after a reboot.
